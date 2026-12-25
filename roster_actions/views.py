@@ -9,7 +9,7 @@ from decisions.views import slot_name
 from leagues.espn.client import ESPNError
 
 from .models import RosterAction
-from .service import execute_lineup, manager_snapshot, preview_lineup
+from .service import approve_mcp_lineup, execute_lineup, manager_snapshot, preview_lineup
 
 
 class LineupView(LoginRequiredMixin, PermissionRequiredMixin, View):
@@ -77,11 +77,20 @@ class LineupConfirmView(LoginRequiredMixin, PermissionRequiredMixin, View):
                 "action": action,
                 "changes": changes,
                 "writes_enabled": settings.ESPN_LINEUP_WRITES_ENABLED,
+                "mcp_approval": bool(action.payload.get("mcp_client_id")),
             },
         )
 
     def post(self, request, pk):
         action = self.action(request, pk)
+        if action.payload.get("mcp_client_id"):
+            try:
+                approve_mcp_lineup(action, request.user)
+            except ESPNError as exc:
+                messages.error(request, str(exc))
+                return redirect("lineup-confirm", pk=pk)
+            messages.success(request, "Approved these exact changes for ChatGPT to submit once.")
+            return redirect("lineup-confirm", pk=pk)
         try:
             execute_lineup(action, request.user)
         except ESPNError as exc:

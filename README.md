@@ -7,7 +7,9 @@ read-only administration, ESPN synchronization, and shadow lineup recommendation
 Manual lineup changes are available through **My Team → Edit lineup**, with a
 preview and explicit confirmation. ESPN writes default to disabled. Autopilot
 defaults to off; shadow recommendations never execute changes. Pickups, drops,
-waivers, trades, and MCP-driven ESPN roster or transaction writes are not implemented.
+waivers, and trades are not implemented. MCP can preview and submit lineup moves
+only with a separate scope and permission, after the manager approves the exact
+preview in the signed-in web app.
 
 When schedule evidence is enabled, shadow recommendations retain starters whose
 games have begun and optimize only the remaining open slots; started bench players
@@ -299,11 +301,15 @@ latest active offers with resolved team and player names, ESPN projections, and
 injury status. Missing offers are treated as an empty observation; offers that
 disappear on a later successful sync are retained as inactive history.
 
-The deployment exposes an OAuth-protected MCP server at
-`https://fantasy.marvn.app/mcp`. It provides trade, roster, league-team,
-league-roster, available ESPN projection, and sync-status tools. `trigger_sync`
-can request a background refresh of saved ESPN data; no MCP tool can change the
-ESPN lineup, players, or trades. Set the canonical external URL before deployment:
+The deployed OAuth-protected MCP server is at
+`https://fantasy.marvn.app/mcp`. This source version provides trade, roster,
+league-team, league-roster, available ESPN projection, sync-status, and optional
+lineup tools. The MCP lineup tools have not yet been deployed or live-verified;
+the production endpoint remains on its current read/sync capabilities until this
+version is released. `trigger_sync` requests a background refresh of saved ESPN
+data. When deployed, MCP lineup changes require the separate `league:lineup`
+scope; all other lineup and transaction writes remain unavailable. Set the
+canonical external URL before deployment:
 
 ```sh
 dokku config:set --no-restart fantasy PUBLIC_BASE_URL=https://fantasy.marvn.app
@@ -317,12 +323,21 @@ connections continue to work. To request refreshes, reconnect and authorize both
 `decisions.view_decision` and `leagues.request_sync`, the same permissions as the
 **Update now** button.
 
+To enable MCP lineup changes, reconnect and authorize both `league:read` and
+`league:lineup`. The signed-in account needs `decisions.view_decision` and
+`roster_actions.execute_lineup`. Ask for a preview using the `snapshot_id` from
+`get_my_roster` and explicit player-ID-to-slot-ID moves. Review the exact players,
+week, and destinations in its Marvn approval link; approval records consent only
+and does not write to ESPN. Then ask MCP to submit that action once. The existing
+five-minute freshness, ESPN lock/schedule checks, one-attempt execution, and live
+read-back still apply. Poll `get_lineup_action_status`; for an uncertain result,
+check ESPN and do not resubmit.
+
 `get_sync_status` reports the latest successful league sync, manager roster
 capture, ages, saved scoring periods, and current queue state. `trigger_sync`
 only queues a refresh; a queued response does not mean ESPN data has been
 refreshed. Poll `get_sync_status` and rely on the saved observation timestamps
-before using updated data. Confirm live offers and make lineup or transaction
-changes only in ESPN.
+before using updated data. Confirm live offers and make transactions only in ESPN.
 
 
 ### Matchups and schedules
@@ -338,6 +353,11 @@ League sync now saves the complete ESPN schedule. Apply migrations with
 Existing current-matchup snapshots remain readable before that first update.
 
 The authenticated MCP endpoint also exposes:
+- `preview_lineup_changes(snapshot_id, moves)`: permission- and `league:lineup`-gated
+  preview using explicit moved player IDs and destination slot IDs; it creates no ESPN write.
+- `submit_lineup(action_id)`: submits only after browser approval of the exact preview.
+- `get_lineup_action_status(action_id)`: reports approval, verification, expiry, or uncertainty;
+  an uncertain result must not be retried.
 - `get_sync_status()`: successful sync and manager roster observation times, ages,
   saved scoring periods, and update queue state.
 - `trigger_sync()`: permission- and scope-gated background refresh request; poll
@@ -387,7 +407,9 @@ Set `ESPN_LINEUP_WRITES_ENABLED=true` and restart the web service to enable the 
 confirmation button. Both ESPN account cookies are required, and the SWID must
 match an ESPN owner of the configured team. Default-disabled writes still allow
 saved previews. `AUTOPILOT_ENABLED` and `SHADOW_MODE` do not trigger manual execution.
-The Django admin remains view-only, and MCP exposes no tools that mutate ESPN rosters or transactions.
+The Django admin remains view-only. MCP lineup writes use a separate `league:lineup` scope
+and require the manager to approve the exact preview in the signed-in browser; sync and
+read-only connections do not gain lineup access.
 
 Player drops use a separate environment flag, `ESPN_DROPS_ENABLED=false`.
 Enabling `ESPN_LINEUP_WRITES_ENABLED` enables only starter/bench/IR moves.

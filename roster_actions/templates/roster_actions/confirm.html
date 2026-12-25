@@ -5,9 +5,15 @@
 <div class="card">{% for change in changes %}<p><strong>{{ change.name }}</strong>: {{ change.from_name }} → {{ change.to_name }}</p>{% endfor %}</div>
 <p>Status: {{ action.get_status_display }}</p>
 {% if action.status == 'proposed' %}
+{% if mcp_approval %}
+<p>MCP client <strong>{{ action.payload.mcp_client_id }}</strong> requested this preview. Approval records your consent only; it does not send anything to ESPN. The preview expires after five minutes.</p>
+{% if action.payload.mcp_approved %}<p>This exact preview is approved for one MCP submission.</p>
+{% else %}<form method="post">{% csrf_token %}<button type="submit">Approve these exact changes for ChatGPT to submit</button></form>{% endif %}
+{% else %}
 <p>This preview expires after five minutes. Confirmation rechecks your live roster and each moved player's eligibility and locks.</p>
 {% if writes_enabled %}<form method="post">{% csrf_token %}<button type="submit">Confirm changes in ESPN</button></form>
 {% else %}<p>Manual ESPN writes are disabled. Your preview is saved.</p>{% endif %}
+{% endif %}
 {% elif action.status == 'attempted' or action.status == 'approved' %}<p class="alert">The outcome has not been verified. Check your lineup in ESPN before creating another change.</p>{% endif %}
 <p><a href="{% url 'lineup-edit' %}">Back to lineup editor</a> · <a href="{% url 'my-team' %}">My Team</a></p>
 {% endblock %}

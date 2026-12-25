@@ -69,7 +69,7 @@ def validate_targets(rows, counts, targets):
     ]
 
 
-def preview_lineup(snapshot, targets, user):
+def preview_lineup(snapshot, targets, user, *, mcp_client_id=None):
     if snapshot.pk != manager_snapshot().pk:
         raise ESPNError("The saved roster changed. Reload the editor.")
     if (
@@ -90,6 +90,14 @@ def preview_lineup(snapshot, targets, user):
     changes = validate_targets(rows, counts, targets)
     if not changes:
         raise ESPNError("No lineup changes selected.")
+    payload = {
+        "user_id": user.pk,
+        "targets": {str(k): v for k, v in targets.items()},
+        "original": {str(r["player_id"]): r["slot"] for r in rows},
+        "changes": changes,
+    }
+    if mcp_client_id is not None:
+        payload.update({"mcp_client_id": mcp_client_id, "mcp_approved": False})
     with transaction.atomic():
         decision = Decision.objects.create(
             team=snapshot.team,
@@ -101,20 +109,44 @@ def preview_lineup(snapshot, targets, user):
         )
         action = RosterAction.objects.create(
             decision=decision,
-            payload={
-                "user_id": user.pk,
-                "targets": {str(k): v for k, v in targets.items()},
-                "original": {str(r["player_id"]): r["slot"] for r in rows},
-                "changes": changes,
-            },
+            payload=payload,
         )
         AuditEvent.objects.create(
             league=snapshot.team.league,
             action=action,
             kind="lineup.preview",
-            details={"user_id": user.pk},
+            details={"user_id": user.pk, **({"mcp_client_id": mcp_client_id} if mcp_client_id else {})},
         )
     return action
+
+
+def approve_mcp_lineup(action, user):
+    if not user.has_perms(["decisions.view_decision", "roster_actions.execute_lineup"]):
+        raise ESPNError("You do not have permission to change lineups.")
+    with transaction.atomic():
+        locked = RosterAction.objects.select_for_update().get(pk=action.pk)
+        payload = locked.payload
+        if (
+            payload.get("user_id") != user.pk
+            or not payload.get("mcp_client_id")
+            or locked.decision.kind != "manual_lineup"
+        ):
+            raise ESPNError("This lineup preview does not belong to your account.")
+        if locked.status != RosterAction.Status.PROPOSED:
+            raise ESPNError("This preview was already approved or submitted. Check its status.")
+        if locked.created_at < timezone.now() - timedelta(minutes=5):
+            raise ESPNError("This preview expired. Create a new preview before approving.")
+        payload["mcp_approved"] = True
+        payload["mcp_approved_at"] = timezone.now().isoformat()
+        locked.payload = payload
+        locked.save(update_fields=["payload", "updated_at"])
+        AuditEvent.objects.create(
+            league=locked.decision.team.league,
+            action=locked,
+            kind="lineup.mcp_approved",
+            details={"user_id": user.pk, "mcp_client_id": payload["mcp_client_id"]},
+        )
+    return locked
 
 
 def live_rows(data, team):
@@ -142,9 +174,15 @@ def live_rows(data, team):
         raise ESPNError("ESPN roster data is incomplete; no change sent.") from None
 
 
-def execute_lineup(action, user):
+def execute_lineup(action, user, *, mcp_client_id=None):
     if not user.has_perm("roster_actions.execute_lineup"):
         raise ESPNError("You do not have permission to change lineups.")
+    action_client_id = action.payload.get("mcp_client_id")
+    if action_client_id is not None:
+        if action_client_id != mcp_client_id or not action.payload.get("mcp_approved"):
+            raise ESPNError("This MCP preview needs approval and submission from its requesting connection.")
+    elif mcp_client_id is not None:
+        raise ESPNError("This preview does not belong to the requesting MCP connection.")
     if not settings.ESPN_LINEUP_WRITES_ENABLED:
         raise ESPNError("Manual ESPN writes are disabled. The preview has been saved.")
     team = action.decision.team

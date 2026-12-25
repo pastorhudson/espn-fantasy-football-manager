@@ -1,15 +1,23 @@
 """MCP tools for saved ESPN league data and authorized background refreshes."""
 
+from datetime import timedelta
 from urllib.parse import urlparse
+from uuid import UUID
 
 from asgiref.sync import sync_to_async
 from django.conf import settings
 from django.contrib.auth import get_user_model
+from django.urls import reverse
+from django.utils import timezone
 from mcp.server.auth.middleware.auth_context import get_access_token
 from mcp.server.auth.settings import AuthSettings, ClientRegistrationOptions
 from mcp.server.mcpserver import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import ToolAnnotations
+
+from leagues.espn.client import ESPNError
+from roster_actions.models import RosterAction
+from roster_actions.service import execute_lineup, manager_snapshot, preview_lineup
 
 from .dispatch import enqueue_update
 from .matchups import matchups_data, my_matchup_data, schedule_data
@@ -30,17 +38,18 @@ provider = DjangoOAuthProvider()
 public_url = urlparse(settings.PUBLIC_BASE_URL)
 mcp = MCPServer(
     "Fantasy Football Manager",
-    instructions=("Read saved ESPN league data and request background refreshes when authorized. State "
-                  "uncertainty and remind the manager to make lineup or transaction changes in ESPN."),
+    instructions=("Read saved ESPN league data, request background refreshes, and prepare approved lineup "
+                  "changes when authorized. State uncertainty and never retry an unverified lineup write."),
     auth_server_provider=provider,
     auth=AuthSettings(
         issuer_url=settings.PUBLIC_BASE_URL,
         resource_server_url=settings.MCP_RESOURCE_URL,
+        validate_token_resource=True,
         required_scopes=["league:read"],
-        scopes_supported=["league:read", "league:sync"],
+        scopes_supported=["league:read", "league:sync", "league:lineup"],
         client_registration_options=ClientRegistrationOptions(
             enabled=True,
-            valid_scopes=["league:read", "league:sync"],
+            valid_scopes=["league:read", "league:sync", "league:lineup"],
             default_scopes=["league:read"],
         ),
     ),
@@ -145,6 +154,204 @@ async def trigger_sync() -> dict:
             "message": "Reconnect and authorize the league:sync scope to request updates.",
         }
     return await sync_to_async(_request_sync)(access_token.subject)
+
+
+def _lineup_identity(access_token):
+    if access_token is None:
+        return {"status": "unauthorized", "message": "An authenticated league connection is required."}
+    if "league:lineup" not in access_token.scopes:
+        return {
+            "status": "forbidden",
+            "reason": "missing_scope",
+            "message": "Reconnect and authorize the league:lineup scope to manage lineups.",
+        }
+    try:
+        user_id = int(access_token.subject)
+    except (TypeError, ValueError):
+        return {"status": "forbidden", "reason": "invalid_user"}
+    user = get_user_model().objects.filter(pk=user_id, is_active=True).first()
+    if user is None:
+        return {"status": "forbidden", "reason": "invalid_user"}
+    if not user.has_perms(["decisions.view_decision", "roster_actions.execute_lineup"]):
+        return {
+            "status": "forbidden",
+            "reason": "missing_permission",
+            "message": "Your account needs the same permissions as the Edit lineup page.",
+        }
+    client_id = getattr(access_token, "client_id", None)
+    if not client_id:
+        return {"status": "forbidden", "reason": "invalid_client"}
+    return user, str(client_id)
+
+
+def _lineup_action_url(action):
+    path = reverse("lineup-confirm", args=[action.pk])
+    return f"{settings.PUBLIC_BASE_URL.rstrip('/')}{path}"
+
+
+def _mcp_preview_lineup(user, client_id, snapshot_id, moves):
+    try:
+        if type(snapshot_id) is not int or not isinstance(moves, dict) or not moves:
+            raise ESPNError("Provide the current roster snapshot ID and at least one player move.")
+        snapshot = manager_snapshot()
+        if snapshot.pk != snapshot_id:
+            raise ESPNError("The saved roster changed. Get the latest roster and preview again.")
+        targets = {
+            row.player.espn_id: row.lineup_slot_id
+            for row in snapshot.slots.select_related("player")
+        }
+        normalized_moves = {}
+        for player_id, target_slot in moves.items():
+            try:
+                player_id = int(player_id)
+            except (TypeError, ValueError):
+                raise ESPNError("Each move must use a roster player ID and an integer slot ID.") from None
+            if type(target_slot) is not int or player_id in normalized_moves or player_id not in targets:
+                raise ESPNError("Each move must use a roster player ID and an integer slot ID.")
+            normalized_moves[player_id] = target_slot
+        targets.update(normalized_moves)
+        action = preview_lineup(snapshot, targets, user, mcp_client_id=client_id)
+    except ESPNError as exc:
+        return {"status": "rejected", "message": str(exc)}
+    return {
+        "status": "previewed",
+        "action_id": str(action.idempotency_key),
+        "snapshot_id": snapshot.pk,
+        "week": snapshot.scoring_period,
+        "changes": action.payload["changes"],
+        "approval_url": _lineup_action_url(action),
+        "expires_at": (action.created_at + timedelta(minutes=5)).isoformat(),
+        "message": "Review these exact changes in Marvn and approve them before asking MCP to submit.",
+    }
+
+
+def _mcp_action(user, client_id, action_id):
+    try:
+        action_id = UUID(action_id)
+    except (TypeError, ValueError, AttributeError):
+        return None
+    return (
+        RosterAction.objects.select_related("decision__team__league", "decision__roster_snapshot")
+        .filter(
+            idempotency_key=action_id,
+            payload__user_id=user.pk,
+            payload__mcp_client_id=client_id,
+            decision__kind="manual_lineup",
+        )
+        .first()
+    )
+
+
+def _mcp_action_status(action, message=None):
+    expired = (
+        action.status == RosterAction.Status.PROPOSED
+        and action.created_at < timezone.now() - timedelta(minutes=5)
+    )
+    if action.status == RosterAction.Status.COMPLETED:
+        status = "verified"
+        default_message = "ESPN confirmed the lineup and the saved roster was updated."
+    elif action.status in {RosterAction.Status.ATTEMPTED, RosterAction.Status.APPROVED}:
+        status = "uncertain"
+        default_message = "Check ESPN before doing anything else; do not resubmit this action."
+    elif action.status == RosterAction.Status.FAILED:
+        status = "not_sent"
+        default_message = "No lineup change was sent. Review the error and create a fresh preview if needed."
+    elif expired:
+        status = "expired"
+        default_message = "This preview expired. Create a fresh preview before requesting a change."
+    elif action.payload.get("mcp_approved"):
+        status = "approved"
+        default_message = "Approved in Marvn and ready for one MCP submission."
+    else:
+        status = "awaiting_approval"
+        default_message = "Approve these exact changes in Marvn before submitting."
+    result = {
+        "status": status,
+        "action_status": action.status,
+        "action_id": str(action.idempotency_key),
+        "approved": bool(action.payload.get("mcp_approved")),
+        "changes": action.payload.get("changes", []),
+        "message": message or default_message,
+    }
+    if action.status == RosterAction.Status.PROPOSED and not expired:
+        result["approval_url"] = _lineup_action_url(action)
+    return result
+
+
+def _get_mcp_lineup_status(user, client_id, action_id):
+    action = _mcp_action(user, client_id, action_id)
+    return _mcp_action_status(action) if action else {
+        "status": "not_found",
+        "message": "No lineup action exists for this account and MCP connection.",
+    }
+
+
+def _submit_mcp_lineup(user, client_id, action_id):
+    action = _mcp_action(user, client_id, action_id)
+    if action is None:
+        return {"status": "not_found", "message": "No lineup action exists for this account and MCP connection."}
+    if action.status != RosterAction.Status.PROPOSED:
+        return _mcp_action_status(action)
+    if action.created_at < timezone.now() - timedelta(minutes=5):
+        return _mcp_action_status(action)
+    if not action.payload.get("mcp_approved"):
+        return _mcp_action_status(action)
+    try:
+        execute_lineup(action, user, mcp_client_id=client_id)
+    except ESPNError as exc:
+        action.refresh_from_db()
+        message = str(exc)
+        if action.status in {RosterAction.Status.ATTEMPTED, RosterAction.Status.APPROVED}:
+            message = f"{message} Check ESPN before doing anything else; do not resubmit this action."
+        return _mcp_action_status(action, message=message)
+    action.refresh_from_db()
+    return _mcp_action_status(action)
+
+
+@mcp.tool(
+    title="Preview lineup changes",
+    description=(
+        "Preview explicit player-to-slot moves against the latest saved roster. Requires the "
+        "league:lineup scope and lineup permissions. This does not write to ESPN; approve the exact "
+        "preview in the linked Marvn page before submitting."
+    ),
+    annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=False),
+)
+async def preview_lineup_changes(snapshot_id: int, moves: dict[str, int]) -> dict:
+    identity = await sync_to_async(_lineup_identity)(get_access_token())
+    if isinstance(identity, dict):
+        return identity
+    user, client_id = identity
+    return await sync_to_async(_mcp_preview_lineup)(user, client_id, snapshot_id, moves)
+
+
+@mcp.tool(
+    title="Submit approved lineup changes",
+    description=(
+        "Submit one exact lineup preview after it has been approved in Marvn. Requires the "
+        "league:lineup scope, lineup permissions, and a fresh approval. ESPN locks and schedule are "
+        "rechecked. Never retry an uncertain result; check ESPN and get_lineup_action_status."
+    ),
+    annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=True),
+)
+async def submit_lineup(action_id: str) -> dict:
+    identity = await sync_to_async(_lineup_identity)(get_access_token())
+    if isinstance(identity, dict):
+        return identity
+    user, client_id = identity
+    return await sync_to_async(_submit_mcp_lineup)(user, client_id, action_id)
+
+
+@read_only_tool(
+    "Get lineup action status",
+    "Check a lineup preview or submission created by this MCP connection. Uncertain actions must not be retried.",
+)
+async def get_lineup_action_status(action_id: str) -> dict:
+    identity = await sync_to_async(_lineup_identity)(get_access_token())
+    if isinstance(identity, dict):
+        return identity
+    user, client_id = identity
+    return await sync_to_async(_get_mcp_lineup_status)(user, client_id, action_id)
 
 
 @read_only_tool("List league teams", "List every team in the configured ESPN league.")

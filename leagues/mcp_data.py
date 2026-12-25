@@ -36,7 +36,7 @@ def latest_rosters():
         return None, []
     rosters = []
     for team in league.teams.order_by("espn_id"):
-        snapshot = team.roster_snapshots.order_by("-captured_at").first()
+        snapshot = team.roster_snapshots.order_by("-captured_at", "-pk").first()
         if not snapshot:
             continue
         slots = snapshot.slots.select_related("player").order_by("lineup_slot_id", "player__name")
@@ -44,6 +44,7 @@ def latest_rosters():
             "team_id": team.espn_id,
             "team_name": team.name,
             "is_manager_team": team.espn_id == settings.ESPN_TEAM_ID,
+            "snapshot_id": snapshot.pk,
             "waiver_rank": team.waiver_rank,
             "scoring_period": snapshot.scoring_period,
             "captured_at": snapshot.captured_at.isoformat(),

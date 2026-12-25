@@ -13,9 +13,10 @@
     <li>Player pickups, drops, completed trades, and pending trade offers.</li>
     <li>NFL games, opponents, kickoff times, and suggested times to review player decisions.</li>
     <li>Request a background ESPN data refresh when the connection has <code>league:sync</code> and your account can use Update now.</li>
+    <li>Preview and submit lineup moves only with <code>league:lineup</code>, lineup permissions, and your approval of the exact preview in Marvn.</li>
   </ul>
   <p>League data comes from saved ESPN updates. A requested refresh runs in the background; check sync status and its observation timestamps before relying on newer data. NFL schedules are fetched live from ESPN. Suggested review times are planning guidance; confirm player availability and lineup deadlines in ESPN.</p>
-  <p>MCP cannot change your lineup, add or drop players, or create, accept, reject, or counter trades. Refresh only reads ESPN data. To enable it, reconnect and authorize both <code>league:read</code> and <code>league:sync</code>; your account also needs the same permissions as the Update now button.</p>
+  <p>Lineup submission requires a separate <code>league:lineup</code> scope and your approval in the signed-in Marvn web app; approval itself does not send anything to ESPN. To enable refreshes, reconnect and authorize <code>league:sync</code>; your account also needs the same permissions as the Update now button. MCP cannot add or drop players or create, accept, reject, or counter trades.</p>
   <form method="post">
     {% csrf_token %}
     <input type="hidden" name="request" value="{{ request_token }}">

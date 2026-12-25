@@ -117,8 +117,10 @@ numerical projection source.
       replacing the blanket block after any non-IR roster player's kickoff.
       Started bench players are excluded from candidates. Retain conservative
       blocking for missing/conflicting schedule evidence.
-- [ ] Verify implemented lock handling against ESPN after kickoff and in production.
-      Keep this verification distinct from the documented league setting.
+- [x] Verify implemented lock handling against ESPN after kickoff and in production;
+      the operator confirmed a Week 16 move involving locked Eagles D/ST was blocked
+      before any ESPN lineup write. Keep this verification distinct from the
+      documented league setting.
 - [ ] Identify and integrate a reliable confirmed-inactive source with stable player
       and game identities, publication/update times, source links, and verified free
       production access. Distinguish confirmed game-day inactives from injury
@@ -166,8 +168,9 @@ Production rollout and fresh schedule synchronization remain pending.
 
 ### Controlled execution and delivery
 
-Status: manual lineup editing implemented locally; production deployment and a
-real ESPN write verification are pending. Writes default to disabled.
+Status: manual web lineup editing is deployed and live-verified. MCP lineup
+preview/approval/submission is implemented locally; MCP deployment and live
+verification remain pending. Writes default to disabled in new environments.
 
 Lineup moves and player drops must have independent environment controls.
 `ESPN_LINEUP_WRITES_ENABLED` enables only starter/bench/IR moves.
@@ -184,9 +187,10 @@ to false. Enabling lineup moves must never enable dropping a player.
       action once, share the sync lease, never retry writes, audit sanitized
       outcomes, and verify the resulting ESPN roster before saving a new snapshot.
 - [x] Separate lineup and drop environment flags; both default to disabled.
-- [ ] Deploy the permission migration and verify a manual lineup change in ESPN,
-      including moves around already-locked players. Missing ESPN lock flags
-      conservatively block writes; their live payload coverage needs verification.
+- [x] Deploy the permission migration and verify manual lineup changes in ESPN:
+      the operator confirmed Bo Nix/Jayden Daniels swaps and the locked Eagles
+      D/ST safeguard on December 25, 2026. Missing ESPN lock flags still
+      conservatively block writes.
 - [ ] Extend write validation and controlled execution to pickups, drops, and
       waivers, including protected-player and acquisition/FAAB policy enforcement.
 - [ ] Enforce `ESPN_DROPS_ENABLED` server-side for every transaction containing a
@@ -195,7 +199,14 @@ to false. Enabling lineup moves must never enable dropping a player.
       be released; lineup permission and lineup confirmation cannot authorize it.
 - [ ] Test drops disabled with lineup moves enabled, compound add/drop and waiver
       transactions, and attempts to bypass the drop gate through web or MCP tools.
-- [ ] Add separately authorized MCP write tools after the manual flow is verified.
+- [x] Add separately authorized MCP lineup preview, approval, submission, and
+      status tools after the manual flow was live-verified. Require `league:lineup`,
+      current lineup permissions, per-user/per-client binding, and a CSRF-protected
+      browser approval of the exact five-minute preview before the single-attempt
+      executor can write.
+- [ ] Deploy and verify MCP OAuth scope discovery, preview binding, browser
+      approval without an ESPN write, submitted swap/read-back, lock rejection,
+      and uncertain-result handling. No MCP lineup write has been live-verified.
 - [ ] Notifications for decisions, failures, and required manager action.
 - [x] Read-only OAuth-protected MCP access for pending trades, the manager roster,
       league teams and rosters, available ESPN projections, matchups, and season
@@ -204,6 +215,8 @@ to false. Enabling lineup moves must never enable dropping a player.
       selection, and analysis in production.
 - [ ] Deployment rollout and verification of these capabilities.
 
-`RosterAction` now records manual lineup previews and execution. `ManagerPolicy`
+`RosterAction` records web and MCP lineup previews and execution. `ManagerPolicy`
 remains a foundation for future acquisition and automated-execution policies;
-scheduled recommendations and MCP tools remain advisory/read-only.
+scheduled recommendations remain advisory. MCP lineup submission is implemented
+locally but not yet production-verified; pickups, drops, waivers, and trade writes
+are not exposed.

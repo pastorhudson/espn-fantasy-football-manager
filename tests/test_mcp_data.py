@@ -81,6 +81,7 @@ def test_roster_and_team_payloads(league_data):
     rosters = league_rosters_data()
 
     assert mine['roster']['team_name'] == 'My Team'
+    assert mine['roster']['snapshot_id'] == RosterSnapshot.objects.get(team__espn_id=1).pk
     assert mine['roster']['players'][0]['projected_points'] == 12.5
     assert teams['count'] == 2
     assert {team['roster_size'] for team in teams['teams']} == {1}
