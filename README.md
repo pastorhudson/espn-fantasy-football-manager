@@ -7,9 +7,9 @@ read-only administration, ESPN synchronization, and shadow lineup recommendation
 Manual lineup changes are available through **My Team → Edit lineup**, with a
 preview and explicit confirmation. ESPN writes default to disabled. Autopilot
 defaults to off; shadow recommendations never execute changes. Pickups, drops,
-waivers, and trades are not implemented. MCP can preview and submit lineup moves
-only with a separate scope and permission, after the manager approves the exact
-preview in the signed-in web app.
+waivers, and trades are not implemented. New MCP connections include lineup
+access by default; submitting a move still requires the manager's lineup
+permission and approval of the exact preview in the signed-in web app.
 
 When schedule evidence is enabled, shadow recommendations retain starters whose
 games have begun and optimize only the remaining open slots; started bench players
@@ -307,8 +307,9 @@ league-team, league-roster, available ESPN projection, sync-status, and optional
 lineup tools. The MCP lineup tools have not yet been deployed or live-verified;
 the production endpoint remains on its current read/sync capabilities until this
 version is released. `trigger_sync` requests a background refresh of saved ESPN
-data. When deployed, MCP lineup changes require the separate `league:lineup`
-scope; all other lineup and transaction writes remain unavailable. Set the
+data. When deployed, MCP lineup changes require the `league:lineup` scope, which
+is included in new connections' initial grant; all other lineup and transaction
+writes remain unavailable. Set the
 canonical external URL before deployment:
 
 ```sh
@@ -317,17 +318,17 @@ dokku config:set --no-restart fantasy PUBLIC_BASE_URL=https://fantasy.marvn.app
 
 To connect it in ChatGPT, enable Developer mode under **Settings → Security and
 login**, add an MCP connection using `https://fantasy.marvn.app/mcp`, sign in to
-the manager, and authorize the `league:read` scope. OAuth discovery advertises
-only `league:read` by default so a read-only client does not request optional
-permissions it has not registered. If an existing connection fails with an
-OAuth scope or callback error, reconnect that connection after deployment. To
-request refreshes, reconnect and explicitly authorize both `league:read` and
-`league:sync`; the signed-in account also needs
+the manager, and authorize `league:read` plus `league:lineup` by default. New
+connections request lineup access up front; each lineup change still requires
+the signed-in manager's permissions and approval of the exact preview in Marvn.
+Existing clients registered with only `league:read` must be removed and
+registered again after deployment to request lineup access. To request refreshes,
+explicitly authorize `league:sync` as well; the signed-in account also needs
 `decisions.view_decision` and `leagues.request_sync`, the same permissions as the
 **Update now** button.
 
-To enable MCP lineup changes, reconnect and authorize both `league:read` and
-`league:lineup`. The signed-in account needs `decisions.view_decision` and
+To enable MCP lineup changes, the initial grant includes `league:lineup` with
+`league:read`. The signed-in account needs `decisions.view_decision` and
 `roster_actions.execute_lineup`. Ask for a preview using the `snapshot_id` from
 `get_my_roster` and explicit player-ID-to-slot-ID moves. Review the exact players,
 week, and destinations in its Marvn approval link; approval records consent only
@@ -410,9 +411,8 @@ Set `ESPN_LINEUP_WRITES_ENABLED=true` and restart the web service to enable the 
 confirmation button. Both ESPN account cookies are required, and the SWID must
 match an ESPN owner of the configured team. Default-disabled writes still allow
 saved previews. `AUTOPILOT_ENABLED` and `SHADOW_MODE` do not trigger manual execution.
-The Django admin remains view-only. MCP lineup writes use a separate `league:lineup` scope
-and require the manager to approve the exact preview in the signed-in browser; sync and
-read-only connections do not gain lineup access.
+The Django admin remains view-only. MCP lineup writes require the `league:lineup` scope
+and approval of the exact preview in the signed-in browser; `league:sync` remains optional.
 
 Player drops use a separate environment flag, `ESPN_DROPS_ENABLED=false`.
 Enabling `ESPN_LINEUP_WRITES_ENABLED` enables only starter/bench/IR moves.

@@ -79,15 +79,16 @@ def test_mcp_discovery_authentication_and_tool_listing(admin_user):
         auth = client.get('/.well-known/oauth-authorization-server').json()
         resource = client.get('/.well-known/oauth-protected-resource/mcp').json()
         assert auth['code_challenge_methods_supported'] == ['S256']
-        assert auth['scopes_supported'] == ['league:read']
+        assert auth['scopes_supported'] == ['league:read', 'league:lineup']
         assert resource['resource'].endswith('/mcp')
-        assert resource['scopes_supported'] == ['league:read']
+        assert resource['scopes_supported'] == ['league:read', 'league:lineup']
         root_resource = client.get('/.well-known/oauth-protected-resource')
         assert root_resource.status_code == 200
         assert root_resource.json() == resource
         root_unauthorized = client.post('/', json={})
         assert root_unauthorized.status_code == 401
         assert 'resource_metadata=' in root_unauthorized.headers['www-authenticate']
+        assert 'scope="league:read league:lineup"' in root_unauthorized.headers['www-authenticate']
         assert client.get('/').status_code == 200
         response = client.post('/mcp', json={
             'jsonrpc': '2.0', 'id': 1, 'method': 'initialize',
@@ -96,6 +97,7 @@ def test_mcp_discovery_authentication_and_tool_listing(admin_user):
         })
         assert response.status_code == 401
         assert 'resource_metadata=' in response.headers['www-authenticate']
+        assert 'scope="league:read league:lineup"' in response.headers['www-authenticate']
         headers = {
             'Authorization': f'Bearer {token}',
             'Accept': 'application/json, text/event-stream',
@@ -143,6 +145,16 @@ def test_mcp_discovery_authentication_and_tool_listing(admin_user):
             'submit_lineup',
             'trigger_sync',
         }
+        registration_path = urlparse(auth['registration_endpoint']).path
+        registration_response = client.post(registration_path, json={
+            'redirect_uris': ['https://chatgpt.com/aip/callback'],
+            'token_endpoint_auth_method': 'none',
+        })
+        assert registration_response.status_code == 201
+        default_client = registration_response.json()
+        default_client_id = default_client['client_id']
+        assert default_client['scope'] == 'league:read league:lineup'
+
         read_client_id = 'read-only-chatgpt'
         McpOAuthClient.objects.create(
             client_id=read_client_id,
@@ -223,6 +235,49 @@ def test_mcp_discovery_authentication_and_tool_listing(admin_user):
         assert McpOAuthGrant.objects.get(
             token_hash=token_hash(full_request), kind='request',
         ).scopes == ['league:read', 'league:sync', 'league:lineup']
+
+        default_response = client.get('/authorize', params={
+            **base_params,
+            'client_id': default_client_id,
+            'state': 'default-state',
+        })
+        assert default_response.status_code == 302
+        default_request = parse_qs(urlparse(default_response.headers['location']).query)['request'][0]
+        default_grant = McpOAuthGrant.objects.get(
+            token_hash=token_hash(default_request), kind='request',
+        )
+        assert default_grant.scopes == ['league:read', 'league:lineup']
+
+        approval_client = Client()
+        approval_client.force_login(admin_user)
+        consent = approval_client.get(reverse('mcp-authorize'), {'request': default_request})
+        assert consent.status_code == 200
+        assert b'league:read league:lineup' in consent.content
+        assert b'approve each exact preview in Marvn' in consent.content
+        approval = approval_client.post(reverse('mcp-authorize'), {'request': default_request})
+        assert approval.status_code == 302
+        default_callback = parse_qs(urlparse(approval['Location']).query)
+        assert default_callback['state'] == ['default-state']
+        default_token_response = client.post('/token', data={
+            'grant_type': 'authorization_code',
+            'client_id': default_client_id,
+            'code': default_callback['code'][0],
+            'redirect_uri': base_params['redirect_uri'],
+            'code_verifier': code_verifier,
+        })
+        assert default_token_response.status_code == 200
+        assert default_token_response.json()['scope'] == 'league:read league:lineup'
+
+        legacy_default_response = client.get('/authorize', params={
+            **base_params,
+            'client_id': read_client_id,
+            'state': 'legacy-default-state',
+        })
+        assert legacy_default_response.status_code == 302
+        legacy_request = parse_qs(urlparse(legacy_default_response.headers['location']).query)['request'][0]
+        assert McpOAuthGrant.objects.get(
+            token_hash=token_hash(legacy_request), kind='request',
+        ).scopes == ['league:read']
 
 
 @pytest.mark.django_db(transaction=True)

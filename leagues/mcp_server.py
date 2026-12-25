@@ -24,7 +24,7 @@ from roster_actions.service import execute_lineup, manager_snapshot, preview_lin
 
 from .dispatch import enqueue_update
 from .matchups import matchups_data, my_matchup_data, schedule_data
-from .mcp_auth import DjangoOAuthProvider
+from .mcp_auth import DEFAULT_OAUTH_SCOPES, DjangoOAuthProvider
 from .mcp_data import (
     league_rosters_data,
     league_teams_data,
@@ -42,7 +42,7 @@ public_url = urlparse(settings.PUBLIC_BASE_URL)
 client_registration_options = ClientRegistrationOptions(
     enabled=True,
     valid_scopes=["league:read", "league:sync", "league:lineup"],
-    default_scopes=["league:read"],
+    default_scopes=list(DEFAULT_OAUTH_SCOPES),
 )
 mcp = MCPServer(
     "Fantasy Football Manager",
@@ -54,7 +54,7 @@ mcp = MCPServer(
         resource_server_url=settings.MCP_RESOURCE_URL,
         validate_token_resource=True,
         required_scopes=["league:read"],
-        scopes_supported=["league:read"],
+        scopes_supported=list(DEFAULT_OAUTH_SCOPES),
         client_registration_options=client_registration_options,
     ),
 )
@@ -70,13 +70,13 @@ mcp_app = mcp.streamable_http_app(
         ],
     ),
 )
-# Keep optional permissions registrable without advertising them as ChatGPT's default request.
+# Keep sync opt-in while advertising read and lineup access as the default grant.
 oauth_metadata = build_metadata(
     issuer_url=settings.PUBLIC_BASE_URL,
     service_documentation_url=None,
     client_registration_options=client_registration_options,
     revocation_options=RevocationOptions(),
-).model_copy(update={"scopes_supported": ["league:read"]})
+).model_copy(update={"scopes_supported": list(DEFAULT_OAUTH_SCOPES)})
 oauth_metadata_route_index = next(
     index for index, route in enumerate(mcp_app.routes)
     if route.path == "/.well-known/oauth-authorization-server"

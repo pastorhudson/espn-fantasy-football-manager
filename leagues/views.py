@@ -3,9 +3,11 @@ from django.contrib.auth.decorators import login_required, permission_required
 from django.contrib.auth.mixins import LoginRequiredMixin, PermissionRequiredMixin
 from django.http import HttpResponseBadRequest, HttpResponseRedirect
 from django.shortcuts import render
+from django.utils import timezone
 from django.views.generic import TemplateView
 
-from .mcp_auth import approve_request
+from .mcp_auth import approve_request, token_hash
+from .models import McpOAuthGrant
 from .trades import list_offer_evidence
 
 
@@ -28,7 +30,17 @@ def mcp_authorize(request):
         if redirect_url:
             return HttpResponseRedirect(redirect_url)
         return HttpResponseBadRequest("Authorization expired. Return to ChatGPT and connect again.")
-    return render(request, "leagues/mcp_authorize.html", {"request_token": request_token})
+    grant = McpOAuthGrant.objects.filter(
+        token_hash=token_hash(request_token), kind="request", expires_at__gt=timezone.now(),
+    ).first()
+    if not grant:
+        return HttpResponseBadRequest("Authorization expired. Return to ChatGPT and connect again.")
+    return render(request, "leagues/mcp_authorize.html", {
+        "request_token": request_token,
+        "scopes": grant.scopes,
+        "can_manage_lineups": "league:lineup" in grant.scopes,
+        "can_sync": "league:sync" in grant.scopes,
+    })
 
 
 class MatchupListView(LoginRequiredMixin, PermissionRequiredMixin, TemplateView):

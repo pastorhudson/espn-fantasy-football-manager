@@ -19,6 +19,9 @@ from mcp.shared.auth import OAuthClientInformationFull, OAuthToken
 from .models import McpOAuthClient, McpOAuthGrant
 
 
+DEFAULT_OAUTH_SCOPES = ("league:read", "league:lineup")
+
+
 def token_hash(value):
     return hashlib.sha256(value.encode()).hexdigest()
 
@@ -36,9 +39,13 @@ class DjangoOAuthProvider:
 
     async def authorize(self, client, params: AuthorizationParams):
         request_token = secrets.token_urlsafe(32)
+        scopes = params.scopes
+        if not scopes:
+            registered_scopes = set((client.scope or "").split())
+            scopes = [scope for scope in DEFAULT_OAUTH_SCOPES if scope in registered_scopes]
         await McpOAuthGrant.objects.acreate(
             token_hash=token_hash(request_token), kind="request",
-            client_id=client.client_id, scopes=params.scopes or ["league:read"],
+            client_id=client.client_id, scopes=scopes,
             expires_at=timezone.now() + timedelta(minutes=10),
             data=params.model_dump(mode="json"),
         )

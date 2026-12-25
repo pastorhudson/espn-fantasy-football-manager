@@ -5,6 +5,7 @@
   <p class="eyebrow">League data access, Marvn insists</p>
   <h1>Connect ChatGPT</h1>
   <p>Let ChatGPT use your ESPN league data to help you evaluate players, compare lineups, and plan your week. Marvn has already done the calculations. He just doesn't expect anyone to enjoy them.</p>
+  <p>Requested access: <code>{{ scopes|join:" " }}</code></p>
   <p>This connection gives ChatGPT access to:</p>
   <ul>
     <li>League teams, rosters, and starting lineups.</li>
@@ -12,11 +13,13 @@
     <li>Fantasy matchups, scores, and the league schedule.</li>
     <li>Player pickups, drops, completed trades, and pending trade offers.</li>
     <li>NFL games, opponents, kickoff times, and suggested times to review player decisions.</li>
-    <li>Request a background ESPN data refresh when the connection has <code>league:sync</code> and your account can use Update now.</li>
-    <li>Preview and submit lineup moves only with <code>league:lineup</code>, lineup permissions, and your approval of the exact preview in Marvn.</li>
+    {% if can_sync %}<li>Request a background ESPN data refresh; your account must also have the Update now permissions.</li>{% endif %}
+    {% if can_manage_lineups %}<li>Preview and submit lineup moves after you approve each exact preview in Marvn; your account must also have lineup permissions.</li>{% endif %}
   </ul>
   <p>League data comes from saved ESPN updates. A requested refresh runs in the background; check sync status and its observation timestamps before relying on newer data. NFL schedules are fetched live from ESPN. Suggested review times are planning guidance; confirm player availability and lineup deadlines in ESPN.</p>
-  <p>Lineup submission requires a separate <code>league:lineup</code> scope and your approval in the signed-in Marvn web app; approval itself does not send anything to ESPN. To enable refreshes, reconnect and authorize <code>league:sync</code>; your account also needs the same permissions as the Update now button. MCP cannot add or drop players or create, accept, reject, or counter trades.</p>
+  {% if can_manage_lineups %}<p>Each lineup submission requires your approval in the signed-in Marvn web app; approval itself does not send anything to ESPN.</p>{% endif %}
+  {% if can_sync %}<p>Your account also needs the same permissions as the Update now button to request refreshes.</p>{% endif %}
+  <p>MCP cannot add or drop players or create, accept, reject, or counter trades.</p>
   <form method="post">
     {% csrf_token %}
     <input type="hidden" name="request" value="{{ request_token }}">
