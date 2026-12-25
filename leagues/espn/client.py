@@ -14,6 +14,10 @@ class ESPNAuthenticationError(ESPNError):
     pass
 
 
+class ESPNWriteUncertain(ESPNError):
+    """A submitted request may have succeeded; it must never be replayed."""
+
+
 class ESPNClient:
     def __init__(self, league_id, season, *, espn_s2="", swid="", transport=None, sleep=time.sleep):
         if league_id <= 0 or season < 2019:
@@ -22,6 +26,8 @@ class ESPNClient:
             raise ESPNAuthenticationError("Private leagues require both ESPN_S2 and ESPN_SWID.")
         self.league_id = league_id
         self.season = season
+        self._swid = swid
+        self._authenticated = bool(espn_s2 and swid)
         self._sleep = sleep
         self._url = (
             "https://lm-api-reads.fantasy.espn.com/apis/v3/games/ffl/"
@@ -96,6 +102,54 @@ class ESPNClient:
         """Checks league access; public league access does not validate an account cookie."""
         self.league()
         return True
+
+    def move_lineup(self, *, team_id, week, changes):
+        from django.conf import settings
+
+        if not settings.ESPN_LINEUP_WRITES_ENABLED:
+            raise ESPNError("Manual ESPN writes are disabled.")
+        if not self._authenticated:
+            raise ESPNAuthenticationError("Lineup changes require ESPN_S2 and ESPN_SWID.")
+        body = {
+            "isLeagueManager": False,
+            "teamId": team_id,
+            "type": "ROSTER",
+            "memberId": self._swid,
+            "scoringPeriodId": week,
+            "executionType": "EXECUTE",
+            "items": [
+                {
+                    "playerId": c["player_id"],
+                    "type": "LINEUP",
+                    "fromLineupSlotId": c["from_slot"],
+                    "toLineupSlotId": c["to_slot"],
+                }
+                for c in changes
+            ],
+        }
+        url = self._url.replace("lm-api-reads", "lm-api-writes") + "/transactions/"
+        # Never retry a POST, including a timeout or server error.
+        try:
+            response = self._http.post(
+                url,
+                json=body,
+                headers={
+                    "X-Fantasy-Source": "kona",
+                    "Origin": "https://fantasy.espn.com",
+                    "Referer": "https://fantasy.espn.com/",
+                },
+            )
+        except httpx.TransportError:
+            raise ESPNWriteUncertain(
+                "ESPN outcome unknown. Check ESPN before another change."
+            ) from None
+        if response.status_code in (401, 403):
+            raise ESPNAuthenticationError("ESPN denied the lineup change. Refresh account cookies.")
+        if 400 <= response.status_code < 500:
+            raise ESPNError(f"ESPN rejected the lineup change (HTTP {response.status_code}).")
+        if response.status_code not in (200, 201, 204):
+            raise ESPNWriteUncertain("ESPN outcome unknown. Check ESPN before another change.")
+        # Success is established by roster read-back, never by this response body.
 
     def free_agents(self, *, week, limit=100):
         if not 1 <= limit <= 1000:

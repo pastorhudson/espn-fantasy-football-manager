@@ -4,9 +4,10 @@ Django service for observing an ESPN fantasy league and, in later phases, propos
 roster decisions. Phases 1–4 provide environment configuration, database models,
 read-only administration, ESPN synchronization, and shadow lineup recommendations.
 
-**This release cannot change an ESPN roster.** There is no write transport or
-executor. Autopilot defaults to off; shadow mode defaults to on. Environment or
-policy flags cannot enable writes in this release.
+Manual lineup changes are available through **My Team → Edit lineup**, with a
+preview and explicit confirmation. ESPN writes default to disabled. Autopilot
+defaults to off; shadow recommendations never execute changes. Pickups, drops,
+waivers, trades, and MCP writes are not implemented.
 
 ## Local setup
 
@@ -189,7 +190,7 @@ projections or eligibility, stale snapshots over two hours, and impossible lineu
 produce a blocked decision. Zero projections and injury designations are flagged.
 Free schedule enrichment checks byes and kickoff times as described below.
 ESPN roster locks and confirmed inactives still require review in ESPN. These are projection comparisons, not executable plans.
-Policy flags cannot turn them into ESPN writes. Re-evaluating a snapshot returns
+Policy flags cannot turn recommendations into ESPN writes. Re-evaluating a snapshot returns
 its existing decision; sync again to get a fresh evaluation.
 
 ### Free schedule and player context
@@ -352,3 +353,51 @@ Times are refreshed from ESPN on each call; roster and injury information retain
   confirmed inactive announcements or league lock deadlines. Confirm league rules
   and player availability in ESPN. Missing games do not establish a bye. Future
   weeks use the latest saved roster. No new migration or sync is required.
+
+### Manual lineup editing
+
+Apply migration `roster_actions.0002_alter_rosteraction_options`, then open
+**My Team → Edit lineup**. Superusers have access; other users need both
+`decisions.view_decision` and `roster_actions.execute_lineup`. Select destinations
+for every roster player (including both sides of a swap), preview the changes,
+and confirm within five minutes. IR is offered only when ESPN eligibility lists
+that slot. Only the configured manager team and current scoring week are supported.
+
+Set `ESPN_LINEUP_WRITES_ENABLED=true` and restart the web service to enable the final
+confirmation button. Both ESPN account cookies are required, and the SWID must
+match an ESPN owner of the configured team. Default-disabled writes still allow
+saved previews. `AUTOPILOT_ENABLED` and `SHADOW_MODE` do not trigger manual execution.
+The Django admin remains view-only, and MCP exposes no mutation tools.
+
+Player drops use a separate environment flag, `ESPN_DROPS_ENABLED=false`.
+Enabling `ESPN_LINEUP_WRITES_ENABLED` enables only starter/bench/IR moves.
+The drop flag is reserved for future execution; setting it does not implement
+player drops in this release. Future standalone drops, pickups with a drop, and
+waiver claims with a conditional drop must all enforce the drop gate and require
+separate drop permission and explicit player-release confirmation.
+The previous generic `ESPN_WRITES_ENABLED` name is no longer used.
+
+Confirmation acquires the league's shared sync lease, fetches the live roster and
+rules, rejects changes since the preview, and validates destination capacity and
+eligibility. Each moved player must have an explicit false
+`playerPoolEntry.lineupLocked` flag and fresh, unambiguous schedule evidence with
+an upcoming kickoff or an explicit bye. Unchanged locked players stay in place.
+Missing lock flags, unknown schedules, conflicting schedules, and started games
+block the move. This differs from the shadow evaluator's existing blanket block.
+
+The transport sends one `ROSTER` transaction containing all `LINEUP` moves, with
+league-manager override disabled. POST requests are never retried. Completion
+requires reading back the exact resulting roster; a verified lineup creates a
+new local snapshot. Timeouts, read lag, worker interruption, or failed read-back
+leave an unverified action that cannot be replayed. Check the actual lineup in
+ESPN before creating another preview. Audit entries exclude cookies and response
+bodies. The confirmation currently performs bounded network requests in the web
+request; a proxy timeout can occur while the server completes verification.
+
+The unofficial transport shape and nested lock flag were cross-checked against
+[the reference implementation](https://github.com/tlo1216/espn-fantasy-mcp/blob/master/src/espn/writes.ts)
+and [its roster adapter](https://github.com/tlo1216/espn-fantasy-mcp/blob/master/src/espn/reads.ts).
+ESPN documents [individual lineup lock times](https://support.espn.com/hc/en-us/articles/4669673089940-Lineup-and-Roster-Lock-Times).
+Mocked tests do not establish live write compatibility. Deployment and a real
+ESPN lineup-write verification remain pending; no live roster was changed during
+implementation.

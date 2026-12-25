@@ -25,5 +25,5 @@ a{color:var(--accent);text-underline-offset:4px}.wrap{width:min(1080px,calc(100%
 <a href="{% url 'more' %}" {% if request.resolver_match.url_name == 'more' %}aria-current="page"{% endif %}>More</a>
 </nav>{% else %}<a href="{% url 'login' %}">Sign in</a>{% endif %}</header>
 <main>{% if messages %}<div aria-live="polite">{% for message in messages %}<p class="card">{{ message }}</p>{% endfor %}</div>{% endif %}{% block content %}{% endblock %}</main>
-<footer>Marvn here. Advisory only, for what it's worth. Review recommendations in ESPN before making changes.</footer>
+<footer>Recommendations are advisory. Manual lineup changes require your confirmation.</footer>
 </div><script src="{% static 'leagues/schedule.js' %}" defer></script></body></html>

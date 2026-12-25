@@ -165,8 +165,10 @@ ESPN_S2 = env("ESPN_S2", default="")
 ESPN_SWID = env("ESPN_SWID", default="")
 AUTOPILOT_ENABLED = env.bool("AUTOPILOT_ENABLED", default=False)
 SHADOW_MODE = env.bool("SHADOW_MODE", default=True)
-# This release has no ESPN mutation transport, regardless of environment flags.
-ESPN_WRITES_ENABLED = False
+# Only explicitly confirmed manual lineup changes use this gate.
+ESPN_LINEUP_WRITES_ENABLED = env.bool("ESPN_LINEUP_WRITES_ENABLED", default=False)
+# Independent gate reserved for future drop execution, including add/drop transactions.
+ESPN_DROPS_ENABLED = env.bool("ESPN_DROPS_ENABLED", default=False)
 LOGGING = {
     "version": 1,
     "disable_existing_loggers": False,

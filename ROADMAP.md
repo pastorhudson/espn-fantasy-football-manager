@@ -43,8 +43,8 @@ The admin showed that decision linked to roster snapshot 14, with shadow mode
 enabled, no proposed changes, a projected total of 115.78, and recorded warnings.
 
 Phase 4 recommendations remain advisory. Its original evaluator did not verify
-game locks or bye status. There is no ESPN write transport or executor. Autopilot and policy flags cannot
-enable ESPN writes.
+game locks or bye status. Manual lineup execution is described below. Autopilot
+and policy flags cannot execute shadow recommendations.
 
 ## Later milestones — Scope recorded; phase numbering to be defined
 
@@ -165,8 +165,36 @@ Production rollout and fresh schedule synchronization remain pending.
 
 ### Controlled execution and delivery
 
-- [ ] ESPN write validation, including game-lock checks before roster changes.
-- [ ] Policy enforcement and controlled roster-action execution.
+Status: manual lineup editing implemented locally; production deployment and a
+real ESPN write verification are pending. Writes default to disabled.
+
+Lineup moves and player drops must have independent environment controls.
+`ESPN_LINEUP_WRITES_ENABLED` enables only starter/bench/IR moves.
+`ESPN_DROPS_ENABLED` is a separate opt-in for future drop execution, defaulting
+to false. Enabling lineup moves must never enable dropping a player.
+
+- [x] Add a permission-controlled **My Team → Edit lineup** page with eligible
+      starter, bench, and IR destinations, complete-roster capacity validation,
+      atomic swap previews, and CSRF-protected confirmation.
+- [x] Implement a configured-team-only ESPN lineup transport and executor with
+      fresh roster/week/owner checks, explicit ESPN lock flags and uncached NFL
+      schedule checks for moved players, while retaining unchanged locked players.
+- [x] Save manager-bound previews that expire after five minutes, claim each
+      action once, share the sync lease, never retry writes, audit sanitized
+      outcomes, and verify the resulting ESPN roster before saving a new snapshot.
+- [x] Separate lineup and drop environment flags; both default to disabled.
+- [ ] Deploy the permission migration and verify a manual lineup change in ESPN,
+      including moves around already-locked players. Missing ESPN lock flags
+      conservatively block writes; their live payload coverage needs verification.
+- [ ] Extend write validation and controlled execution to pickups, drops, and
+      waivers, including protected-player and acquisition/FAAB policy enforcement.
+- [ ] Enforce `ESPN_DROPS_ENABLED` server-side for every transaction containing a
+      drop, including a pickup or waiver claim with a conditional drop. Require
+      a separate drop permission and explicit confirmation naming the player to
+      be released; lineup permission and lineup confirmation cannot authorize it.
+- [ ] Test drops disabled with lineup moves enabled, compound add/drop and waiver
+      transactions, and attempts to bypass the drop gate through web or MCP tools.
+- [ ] Add separately authorized MCP write tools after the manual flow is verified.
 - [ ] Notifications for decisions, failures, and required manager action.
 - [x] Read-only OAuth-protected MCP access for pending trades, the manager roster,
       league teams and rosters, available ESPN projections, matchups, and season
@@ -175,5 +203,6 @@ Production rollout and fresh schedule synchronization remain pending.
       selection, and analysis in production.
 - [ ] Deployment rollout and verification of these capabilities.
 
-`ManagerPolicy` and `RosterAction` currently provide data foundations for these
-milestones; they do not enforce policies or execute roster changes.
+`RosterAction` now records manual lineup previews and execution. `ManagerPolicy`
+remains a foundation for future acquisition and automated-execution policies;
+scheduled recommendations and MCP tools remain advisory/read-only.

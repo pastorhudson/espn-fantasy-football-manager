@@ -20,6 +20,9 @@ class RosterAction(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
+    class Meta:
+        permissions = [("execute_lineup", "Can confirm manual ESPN lineup changes")]
+
 
 class AuditEvent(models.Model):
     league = models.ForeignKey("leagues.League", on_delete=models.PROTECT, null=True, blank=True)

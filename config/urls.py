@@ -11,12 +11,15 @@ from decisions.views import (
 )
 from leagues.dashboard import ActivityView, MoreView, OverviewView, ScheduleFragmentView, TeamView
 from leagues.views import MatchupListView, TradeOfferListView, mcp_authorize
+from roster_actions.views import LineupConfirmView, LineupView
 
 from .health import health
 
 urlpatterns = [
     path("overview/", OverviewView.as_view(), name="overview"),
     path("my-team/", TeamView.as_view(), name="my-team"),
+    path("my-team/lineup/", LineupView.as_view(), name="lineup-edit"),
+    path("my-team/lineup/<int:pk>/", LineupConfirmView.as_view(), name="lineup-confirm"),
     path("player-schedule/", ScheduleFragmentView.as_view(), name="player-schedule"),
     path("activity/", ActivityView.as_view(), name="activity"),
     path("more/", MoreView.as_view(), name="more"),
