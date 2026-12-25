@@ -19,7 +19,7 @@ from mcp.shared.auth import OAuthClientInformationFull, OAuthToken
 from .models import McpOAuthClient, McpOAuthGrant
 
 
-DEFAULT_OAUTH_SCOPES = ("league:read", "league:lineup")
+DEFAULT_OAUTH_SCOPES = ("league:read", "league:lineup", "league:sync")
 
 
 def token_hash(value):
