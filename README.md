@@ -317,9 +317,12 @@ dokku config:set --no-restart fantasy PUBLIC_BASE_URL=https://fantasy.marvn.app
 
 To connect it in ChatGPT, enable Developer mode under **Settings → Security and
 login**, add an MCP connection using `https://fantasy.marvn.app/mcp`, sign in to
-the manager, and authorize the `league:read` scope. Existing read-only
-connections continue to work. To request refreshes, reconnect and authorize both
-`league:read` and `league:sync`; the signed-in account also needs
+the manager, and authorize the `league:read` scope. OAuth discovery advertises
+only `league:read` by default so a read-only client does not request optional
+permissions it has not registered. If an existing connection fails with an
+OAuth scope or callback error, reconnect that connection after deployment. To
+request refreshes, reconnect and explicitly authorize both `league:read` and
+`league:sync`; the signed-in account also needs
 `decisions.view_decision` and `leagues.request_sync`, the same permissions as the
 **Update now** button.
 

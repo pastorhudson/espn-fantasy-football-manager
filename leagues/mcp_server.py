@@ -9,11 +9,14 @@ from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.urls import reverse
 from django.utils import timezone
+from mcp.server.auth.handlers.metadata import MetadataHandler
 from mcp.server.auth.middleware.auth_context import get_access_token
-from mcp.server.auth.settings import AuthSettings, ClientRegistrationOptions
+from mcp.server.auth.routes import build_metadata, cors_middleware
+from mcp.server.auth.settings import AuthSettings, ClientRegistrationOptions, RevocationOptions
 from mcp.server.mcpserver import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import ToolAnnotations
+from starlette.routing import Route
 
 from leagues.espn.client import ESPNError
 from roster_actions.models import RosterAction
@@ -36,6 +39,11 @@ from .transactions import league_transactions_data
 
 provider = DjangoOAuthProvider()
 public_url = urlparse(settings.PUBLIC_BASE_URL)
+client_registration_options = ClientRegistrationOptions(
+    enabled=True,
+    valid_scopes=["league:read", "league:sync", "league:lineup"],
+    default_scopes=["league:read"],
+)
 mcp = MCPServer(
     "Fantasy Football Manager",
     instructions=("Read saved ESPN league data, request background refreshes, and prepare approved lineup "
@@ -46,12 +54,8 @@ mcp = MCPServer(
         resource_server_url=settings.MCP_RESOURCE_URL,
         validate_token_resource=True,
         required_scopes=["league:read"],
-        scopes_supported=["league:read", "league:sync", "league:lineup"],
-        client_registration_options=ClientRegistrationOptions(
-            enabled=True,
-            valid_scopes=["league:read", "league:sync", "league:lineup"],
-            default_scopes=["league:read"],
-        ),
+        scopes_supported=["league:read"],
+        client_registration_options=client_registration_options,
     ),
 )
 mcp_app = mcp.streamable_http_app(
@@ -65,6 +69,22 @@ mcp_app = mcp.streamable_http_app(
             "http://[::1]:*",
         ],
     ),
+)
+# Keep optional permissions registrable without advertising them as ChatGPT's default request.
+oauth_metadata = build_metadata(
+    issuer_url=settings.PUBLIC_BASE_URL,
+    service_documentation_url=None,
+    client_registration_options=client_registration_options,
+    revocation_options=RevocationOptions(),
+).model_copy(update={"scopes_supported": ["league:read"]})
+oauth_metadata_route_index = next(
+    index for index, route in enumerate(mcp_app.routes)
+    if route.path == "/.well-known/oauth-authorization-server"
+)
+mcp_app.routes[oauth_metadata_route_index] = Route(
+    "/.well-known/oauth-authorization-server",
+    endpoint=cors_middleware(MetadataHandler(oauth_metadata).handle, ["GET", "OPTIONS"]),
+    methods=["GET", "OPTIONS"],
 )
 
 

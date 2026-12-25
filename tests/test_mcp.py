@@ -1,3 +1,5 @@
+import base64
+import hashlib
 import time
 from copy import deepcopy
 from datetime import timedelta
@@ -73,12 +75,13 @@ def test_mcp_discovery_authentication_and_tool_listing(admin_user):
         scopes=['league:read'],
         expires_at=timezone.now() + timedelta(minutes=5),
     )
-    with TestClient(application, base_url='http://localhost:8000') as client:
+    with TestClient(application, base_url='http://localhost:8000', follow_redirects=False) as client:
         auth = client.get('/.well-known/oauth-authorization-server').json()
         resource = client.get('/.well-known/oauth-protected-resource/mcp').json()
         assert auth['code_challenge_methods_supported'] == ['S256']
-        assert auth['scopes_supported'] == ['league:read', 'league:sync', 'league:lineup']
+        assert auth['scopes_supported'] == ['league:read']
         assert resource['resource'].endswith('/mcp')
+        assert resource['scopes_supported'] == ['league:read']
         root_resource = client.get('/.well-known/oauth-protected-resource')
         assert root_resource.status_code == 200
         assert root_resource.json() == resource
@@ -140,6 +143,86 @@ def test_mcp_discovery_authentication_and_tool_listing(admin_user):
             'submit_lineup',
             'trigger_sync',
         }
+        read_client_id = 'read-only-chatgpt'
+        McpOAuthClient.objects.create(
+            client_id=read_client_id,
+            metadata={
+                'client_id': read_client_id,
+                'redirect_uris': ['https://chatgpt.com/aip/callback'],
+                'token_endpoint_auth_method': 'none',
+                'scope': 'league:read',
+            },
+        )
+        full_client_id = 'full-scope-client'
+        McpOAuthClient.objects.create(
+            client_id=full_client_id,
+            metadata={
+                'client_id': full_client_id,
+                'redirect_uris': ['https://chatgpt.com/aip/callback'],
+                'token_endpoint_auth_method': 'none',
+                'scope': 'league:read league:sync league:lineup',
+            },
+        )
+        code_verifier = 'a' * 43
+        code_challenge = base64.urlsafe_b64encode(
+            hashlib.sha256(code_verifier.encode()).digest(),
+        ).rstrip(b'=').decode()
+        base_params = {
+            'response_type': 'code',
+            'redirect_uri': 'https://chatgpt.com/aip/callback',
+            'code_challenge': code_challenge,
+            'code_challenge_method': 'S256',
+            'resource': 'http://localhost:8000/mcp',
+        }
+        read_response = client.get('/authorize', params={
+            **base_params,
+            'client_id': read_client_id,
+            'scope': 'league:read',
+            'state': 'read-state',
+        })
+        assert read_response.status_code == 302
+        read_request = parse_qs(urlparse(read_response.headers['location']).query)['request'][0]
+        assert McpOAuthGrant.objects.get(
+            token_hash=token_hash(read_request), kind='request',
+        ).scopes == ['league:read']
+        approval_client = Client()
+        approval_client.force_login(admin_user)
+        approval = approval_client.post(reverse('mcp-authorize'), {'request': read_request})
+        assert approval.status_code == 302
+        callback = parse_qs(urlparse(approval['Location']).query)
+        assert callback['state'] == ['read-state']
+        token_response = client.post('/token', data={
+            'grant_type': 'authorization_code',
+            'client_id': read_client_id,
+            'code': callback['code'][0],
+            'redirect_uri': base_params['redirect_uri'],
+            'code_verifier': code_verifier,
+        })
+        assert token_response.status_code == 200
+        assert token_response.json()['scope'] == 'league:read'
+
+        over_scope_response = client.get('/authorize', params={
+            **base_params,
+            'client_id': read_client_id,
+            'scope': 'league:read league:sync league:lineup',
+            'state': 'over-scope-state',
+        })
+        over_scope_callback = parse_qs(urlparse(over_scope_response.headers['location']).query)
+        assert over_scope_response.status_code == 302
+        assert over_scope_callback['error'] == ['invalid_scope']
+        assert over_scope_callback['state'] == ['over-scope-state']
+
+        full_scope_response = client.get('/authorize', params={
+            **base_params,
+            'client_id': full_client_id,
+            'scope': 'league:read league:sync league:lineup',
+            'state': 'full-state',
+        })
+        assert full_scope_response.status_code == 302
+        full_request = parse_qs(urlparse(full_scope_response.headers['location']).query)['request'][0]
+        assert McpOAuthGrant.objects.get(
+            token_hash=token_hash(full_request), kind='request',
+        ).scopes == ['league:read', 'league:sync', 'league:lineup']
 
 
 @pytest.mark.django_db(transaction=True)
