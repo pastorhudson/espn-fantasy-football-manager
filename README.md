@@ -7,7 +7,7 @@ read-only administration, ESPN synchronization, and shadow lineup recommendation
 Manual lineup changes are available through **My Team → Edit lineup**, with a
 preview and explicit confirmation. ESPN writes default to disabled. Autopilot
 defaults to off; shadow recommendations never execute changes. Pickups, drops,
-waivers, trades, and MCP writes are not implemented.
+waivers, trades, and MCP-driven ESPN roster or transaction writes are not implemented.
 
 When schedule evidence is enabled, shadow recommendations retain starters whose
 games have begun and optimize only the remaining open slots; started bench players
@@ -299,10 +299,11 @@ latest active offers with resolved team and player names, ESPN projections, and
 injury status. Missing offers are treated as an empty observation; offers that
 disappear on a later successful sync are retained as inactive history.
 
-The deployment exposes a read-only, OAuth-protected MCP server at
+The deployment exposes an OAuth-protected MCP server at
 `https://fantasy.marvn.app/mcp`. It provides trade, roster, league-team,
-league-roster, and available ESPN projection tools; none can write to ESPN. Set
-the canonical external URL before deployment:
+league-roster, available ESPN projection, and sync-status tools. `trigger_sync`
+can request a background refresh of saved ESPN data; no MCP tool can change the
+ESPN lineup, players, or trades. Set the canonical external URL before deployment:
 
 ```sh
 dokku config:set --no-restart fantasy PUBLIC_BASE_URL=https://fantasy.marvn.app
@@ -310,9 +311,18 @@ dokku config:set --no-restart fantasy PUBLIC_BASE_URL=https://fantasy.marvn.app
 
 To connect it in ChatGPT, enable Developer mode under **Settings → Security and
 login**, add an MCP connection using `https://fantasy.marvn.app/mcp`, sign in to
-the manager, and authorize the `league:read` scope. Then ask, for example,
-“Analyze my pending fantasy trade offers.” The connection sends the saved offer
-and roster evidence to ChatGPT. Confirm the live offer and act only in ESPN.
+the manager, and authorize the `league:read` scope. Existing read-only
+connections continue to work. To request refreshes, reconnect and authorize both
+`league:read` and `league:sync`; the signed-in account also needs
+`decisions.view_decision` and `leagues.request_sync`, the same permissions as the
+**Update now** button.
+
+`get_sync_status` reports the latest successful league sync, manager roster
+capture, ages, saved scoring periods, and current queue state. `trigger_sync`
+only queues a refresh; a queued response does not mean ESPN data has been
+refreshed. Poll `get_sync_status` and rely on the saved observation timestamps
+before using updated data. Confirm live offers and make lineup or transaction
+changes only in ESPN.
 
 
 ### Matchups and schedules
@@ -327,7 +337,11 @@ League sync now saves the complete ESPN schedule. Apply migrations with
 `python manage.py migrate`, then run the normal league update to populate it.
 Existing current-matchup snapshots remain readable before that first update.
 
-The authenticated, read-only MCP endpoint also exposes:
+The authenticated MCP endpoint also exposes:
+- `get_sync_status()`: successful sync and manager roster observation times, ages,
+  saved scoring periods, and update queue state.
+- `trigger_sync()`: permission- and scope-gated background refresh request; poll
+  `get_sync_status()` because queue acceptance is not refresh completion.
 - `get_my_matchup(week=None)`: your opponent and both starting lineups.
 - `get_league_matchups(week=None)`: every matchup and saved lineup for a scoring week.
 - `get_league_schedule(team_id=None)`: the saved season schedule, optionally filtered
@@ -373,7 +387,7 @@ Set `ESPN_LINEUP_WRITES_ENABLED=true` and restart the web service to enable the 
 confirmation button. Both ESPN account cookies are required, and the SWID must
 match an ESPN owner of the configured team. Default-disabled writes still allow
 saved previews. `AUTOPILOT_ENABLED` and `SHADOW_MODE` do not trigger manual execution.
-The Django admin remains view-only, and MCP exposes no mutation tools.
+The Django admin remains view-only, and MCP exposes no tools that mutate ESPN rosters or transactions.
 
 Player drops use a separate environment flag, `ESPN_DROPS_ENABLED=false`.
 Enabling `ESPN_LINEUP_WRITES_ENABLED` enables only starter/bench/IR moves.

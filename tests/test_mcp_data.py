@@ -1,12 +1,23 @@
+from datetime import timedelta
+
 import pytest
+from django.utils import timezone
 
 from leagues.mcp_data import (
     league_rosters_data,
     league_teams_data,
     manager_roster_data,
     player_projections_data,
+    sync_status_data,
 )
-from leagues.models import FantasyTeam, FreeAgentSnapshot, League, RosterSlot, RosterSnapshot
+from leagues.models import (
+    FantasyTeam,
+    FreeAgentSnapshot,
+    League,
+    RosterSlot,
+    RosterSnapshot,
+    SyncRequest,
+)
 from players.models import Player
 
 pytestmark = pytest.mark.django_db
@@ -75,6 +86,46 @@ def test_roster_and_team_payloads(league_data):
     assert {team['roster_size'] for team in teams['teams']} == {1}
     assert rosters['count'] == 2
     assert sum(len(roster['players']) for roster in rosters['rosters']) == 2
+
+
+def test_sync_status_reports_saved_observation_ages_and_periods(league_data):
+    observed_at = timezone.now() - timedelta(days=5)
+    League.objects.filter(pk=league_data.pk).update(
+        last_synced_at=observed_at, scoring_period=15,
+    )
+    snapshot = RosterSnapshot.objects.get(team__espn_id=1)
+    RosterSnapshot.objects.filter(pk=snapshot.pk).update(captured_at=observed_at)
+    SyncRequest.objects.create(
+        key='123:2026', status='queued', requested_at=timezone.now(),
+        expires_at=timezone.now() + timedelta(minutes=5),
+    )
+
+    result = sync_status_data()
+
+    assert result['configured'] is True
+    assert result['last_successful_sync']['observed_at'] == observed_at.isoformat()
+    assert result['last_successful_sync']['age_seconds'] >= 5 * 24 * 60 * 60
+    assert result['manager_roster']['captured_at'] == observed_at.isoformat()
+    assert result['manager_roster']['age_seconds'] >= 5 * 24 * 60 * 60
+    assert result['manager_roster']['scoring_period'] == 1
+    assert result['saved_scoring_period'] == 15
+    assert result['update']['phase'] == 'queued'
+    assert result['update']['request_status'] == 'queued'
+    assert result['update']['requested_at'] is not None
+
+
+def test_sync_status_handles_missing_saved_data(settings):
+    settings.ESPN_LEAGUE_ID = 123
+    settings.ESPN_TEAM_ID = 1
+    settings.ESPN_SEASON = 2026
+
+    result = sync_status_data()
+
+    assert result['configured'] is True
+    assert result['league'] is None
+    assert result['last_successful_sync'] is None
+    assert result['manager_roster'] is None
+    assert result['saved_scoring_period'] is None
 
 
 def test_projection_payload_includes_rosters_and_bounded_free_agents(league_data):

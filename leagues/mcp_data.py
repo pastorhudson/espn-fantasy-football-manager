@@ -1,10 +1,12 @@
 """Read-only league and projection data shaped for MCP tool results."""
 
 from django.conf import settings
+from django.utils import timezone
 
 from decisions.views import slot_name
+from leagues.dispatch import sync_key, update_status
 from leagues.espn.sync import points
-from leagues.models import FreeAgentSnapshot, League
+from leagues.models import FreeAgentSnapshot, League, SyncRequest
 
 
 def configured_league():
@@ -72,6 +74,45 @@ def manager_roster_data():
     roster = next((row for row in rosters if row["is_manager_team"]), None)
     return {"league": str(league) if league else None, "roster": roster,
             "found": roster is not None}
+
+
+def sync_status_data():
+    now = timezone.now()
+    key = sync_key()
+    league = configured_league()
+    last_sync = None
+    manager_roster = None
+    if league:
+        if league.last_synced_at:
+            last_sync = {
+                "observed_at": league.last_synced_at.isoformat(),
+                "age_seconds": round((now - league.last_synced_at).total_seconds(), 1),
+            }
+        team = league.teams.filter(espn_id=settings.ESPN_TEAM_ID).first()
+        snapshot = team.roster_snapshots.order_by("-captured_at").first() if team else None
+        if snapshot:
+            manager_roster = {
+                "captured_at": snapshot.captured_at.isoformat(),
+                "age_seconds": round((now - snapshot.captured_at).total_seconds(), 1),
+                "scoring_period": snapshot.scoring_period,
+            }
+    state = update_status()
+    request = SyncRequest.objects.filter(key=key).first() if key else None
+    return {
+        "configured": key is not None,
+        "league": str(league) if league else None,
+        "last_successful_sync": last_sync,
+        "manager_roster": manager_roster,
+        "saved_scoring_period": league.scoring_period if league else None,
+        "update": {
+            "phase": state["phase"],
+            "can_update": state["can_update"],
+            "message": state["message"],
+            "request_status": request.status if request else None,
+            "requested_at": request.requested_at.isoformat()
+            if request and request.requested_at else None,
+        },
+    }
 
 
 def player_projections_data():

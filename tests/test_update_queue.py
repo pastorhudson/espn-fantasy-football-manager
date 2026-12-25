@@ -97,6 +97,7 @@ def test_imminent_and_recent_schedule_guard(seconds_ago, blocked):
     with patch("leagues.tasks.sync_and_recommend.apply_async") as publish:
         result = enqueue_update()
     assert (result["phase"] == "scheduled") is blocked
+    assert result["enqueued"] is (not blocked)
     assert publish.call_count == (0 if blocked else 1)
 
 
@@ -126,7 +127,9 @@ def test_schedule_does_not_block_its_own_dispatch():
 def test_manual_sync_lease_blocks_button():
     SyncLease.objects.create(key=sync_key(), expires_at=timezone.now() + timedelta(minutes=5))
     with patch("leagues.tasks.sync_and_recommend.apply_async") as publish:
-        assert enqueue_update()["phase"] == "running"
+        result = enqueue_update()
+        assert result["phase"] == "running"
+        assert result["enqueued"] is False
         publish.assert_not_called()
 
 
@@ -137,6 +140,7 @@ def test_broker_failure_invalidates_token_and_throttles_retry():
     assert run.status == "failed"
     assert not start_update(run.token)
     assert status["phase"] == "cooldown"
+    assert status["enqueued"] is False
     assert "secret" not in status["message"]
     with patch("leagues.tasks.sync_and_recommend.apply_async") as publish:
         enqueue_update()
@@ -148,7 +152,9 @@ def test_uncertain_publish_does_not_release_a_running_worker():
         assert start_update(kwargs["kwargs"]["reservation"])
         raise OperationalError("lost acknowledgment")
     with patch("leagues.tasks.sync_and_recommend.apply_async", side_effect=publish):
-        assert enqueue_update()["phase"] == "running"
+        result = enqueue_update()
+        assert result["phase"] == "running"
+        assert result["enqueued"] is False
     assert SyncRequest.objects.get().status == "running"
 
 

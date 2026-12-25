@@ -106,7 +106,7 @@ def enqueue_update(*, check_schedule=True):
 
     token, status = reserve_update(check_schedule=check_schedule)
     if token is None:
-        return status
+        return {**status, "enqueued": False}
     try:
         sync_and_recommend.apply_async(
             kwargs={"reservation": str(token)}, task_id=str(token),
@@ -120,10 +120,11 @@ def enqueue_update(*, check_schedule=True):
             key=sync_key(), token=token, status="queued",
         ).update(status="failed", expires_at=now, cooldown_until=now + COOLDOWN)
         if not cancelled:
-            return update_status(check_schedule=False)
+            return {**update_status(check_schedule=False), "enqueued": False}
         return {**update_status(check_schedule=False),
+                "enqueued": False,
                 "message": "Could not queue the update. Please try again in a minute."}
-    return status
+    return {**status, "enqueued": True}
 
 
 def start_update(token):

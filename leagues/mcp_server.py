@@ -1,14 +1,17 @@
-"""Read-only MCP tools for discussing saved ESPN league data with ChatGPT."""
+"""MCP tools for saved ESPN league data and authorized background refreshes."""
 
 from urllib.parse import urlparse
 
 from asgiref.sync import sync_to_async
 from django.conf import settings
+from django.contrib.auth import get_user_model
+from mcp.server.auth.middleware.auth_context import get_access_token
 from mcp.server.auth.settings import AuthSettings, ClientRegistrationOptions
 from mcp.server.mcpserver import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import ToolAnnotations
 
+from .dispatch import enqueue_update
 from .matchups import matchups_data, my_matchup_data, schedule_data
 from .mcp_auth import DjangoOAuthProvider
 from .mcp_data import (
@@ -16,6 +19,7 @@ from .mcp_data import (
     league_teams_data,
     manager_roster_data,
     player_projections_data,
+    sync_status_data,
 )
 from .models import TradeOffer
 from .nfl_schedule import nfl_schedule_data, player_schedule_data
@@ -26,15 +30,18 @@ provider = DjangoOAuthProvider()
 public_url = urlparse(settings.PUBLIC_BASE_URL)
 mcp = MCPServer(
     "Fantasy Football Manager",
-    instructions=("Read saved ESPN matchups, schedules, starting lineups, transactions, and trade offers. State "
-                  "uncertainty and remind the manager to act in ESPN."),
+    instructions=("Read saved ESPN league data and request background refreshes when authorized. State "
+                  "uncertainty and remind the manager to make lineup or transaction changes in ESPN."),
     auth_server_provider=provider,
     auth=AuthSettings(
         issuer_url=settings.PUBLIC_BASE_URL,
         resource_server_url=settings.MCP_RESOURCE_URL,
         required_scopes=["league:read"],
+        scopes_supported=["league:read", "league:sync"],
         client_registration_options=ClientRegistrationOptions(
-            enabled=True, valid_scopes=["league:read"], default_scopes=["league:read"]
+            enabled=True,
+            valid_scopes=["league:read", "league:sync"],
+            default_scopes=["league:read"],
         ),
     ),
 )
@@ -83,6 +90,61 @@ def read_only_tool(title, description):
 @read_only_tool("Get my roster", "Get the manager's latest roster, lineup slots, projections, and injuries.")
 async def get_my_roster() -> dict:
     return await sync_to_async(manager_roster_data)()
+
+
+@read_only_tool(
+    "Get sync status",
+    "Report the latest successful ESPN sync and manager roster observation times, their ages, "
+    "saved scoring periods, and whether an update is queued, running, or available.",
+)
+async def get_sync_status() -> dict:
+    return await sync_to_async(sync_status_data)()
+
+
+def _request_sync(user_id):
+    try:
+        user_id = int(user_id)
+    except (TypeError, ValueError):
+        return {"status": "forbidden", "reason": "invalid_user"}
+    user = get_user_model().objects.filter(pk=user_id, is_active=True).first()
+    if user is None:
+        return {"status": "forbidden", "reason": "invalid_user"}
+    if not user.has_perms(["decisions.view_decision", "leagues.request_sync"]):
+        return {
+            "status": "forbidden",
+            "reason": "missing_permission",
+            "message": "Your account needs the same permissions as the Update now button.",
+        }
+    result = enqueue_update()
+    enqueued = result.get("enqueued", False)
+    return {
+        "status": "queued" if enqueued else "not_queued",
+        "queued": enqueued,
+        "phase": result["phase"],
+        "message": result["message"],
+    }
+
+
+@mcp.tool(
+    title="Trigger ESPN sync",
+    description=(
+        "Request a background refresh of saved ESPN league data. Requires league:sync and the "
+        "manager's existing Update now permissions. A queued request is not a completed refresh; "
+        "poll get_sync_status before relying on newer data. This does not change the ESPN roster."
+    ),
+    annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=False),
+)
+async def trigger_sync() -> dict:
+    access_token = get_access_token()
+    if access_token is None:
+        return {"status": "unauthorized", "message": "An authenticated league connection is required."}
+    if "league:sync" not in access_token.scopes:
+        return {
+            "status": "forbidden",
+            "reason": "missing_scope",
+            "message": "Reconnect and authorize the league:sync scope to request updates.",
+        }
+    return await sync_to_async(_request_sync)(access_token.subject)
 
 
 @read_only_tool("List league teams", "List every team in the configured ESPN league.")

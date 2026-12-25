@@ -1,4 +1,4 @@
-"""OAuth 2.1 provider for the private, read-only MCP endpoint."""
+"""OAuth 2.1 provider for the authenticated MCP endpoint."""
 
 import hashlib
 import secrets
