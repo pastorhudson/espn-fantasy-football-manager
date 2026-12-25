@@ -20,7 +20,7 @@ def evaluate(snapshot, evidence=None):
     rows = list(snapshot.slots.select_related("player").order_by("player__espn_id"))
     warnings = ["Game locks and bye status are unverified; review in ESPN before any change."]
     result = {"status": "blocked", "warnings": warnings, "assignments": [], "changes": []}
-    result["evaluator_version"] = "lineup-v2"
+    result["evaluator_version"] = "lineup-v3"
     result["lineup_rules"] = snapshot.team.league.settings.get("rosterSettings", {})
     if evidence is not None:
         evidence["evaluated_at"] = timezone.now().isoformat()
@@ -51,11 +51,11 @@ def evaluate(snapshot, evidence=None):
         if row.injury_status and row.injury_status != "ACTIVE":
             warnings.append(f"{row.player.name}: {row.injury_status}.")
     candidates = [r for r in rows if r.lineup_slot_id != 21 and r.injury_status not in UNAVAILABLE]
+    locked_starters = []
     if evidence is not None:
         contexts = {item["player_id"]: item for item in evidence["players"]}
         blocked = False
-        # Conservatively stop after any roster player's kickoff. Optimizing around
-        # already-locked slots requires separate validation of ESPN lock rules.
+        started = set()
         for row in rows:
             if row.lineup_slot_id == 21:
                 continue
@@ -66,15 +66,29 @@ def evaluate(snapshot, evidence=None):
                 if kickoff <= timezone.now():
                     state = "started"
                     context["state"] = state
-            if state in ("unknown", "started"):
-                reason = "schedule is unknown" if state == "unknown" else "game has started"
+            if state == "unknown":
+                reason = "schedule is unknown"
                 warnings.append(f"{row.player.name}: {reason}; lineup evaluation blocked.")
                 blocked = True
+            elif state == "started":
+                started.add(row.player.espn_id)
+                if row.lineup_slot_id in BENCH_SLOTS:
+                    warnings.append(
+                        f"{row.player.name}: game has started; excluded from lineup candidates."
+                    )
+                else:
+                    warnings.append(
+                        f"{row.player.name}: game has started; retained in the observed slot."
+                    )
+                    locked_starters.append(row)
             elif state == "bye":
                 warnings.append(f"{row.player.name}: confirmed schedule bye; excluded from starters.")
         if blocked:
             return result
-        candidates = [r for r in candidates if contexts[r.player.espn_id]["state"] != "bye"]
+        candidates = [
+            r for r in candidates
+            if r.player.espn_id not in started and contexts[r.player.espn_id]["state"] != "bye"
+        ]
     if any(
         r.projected_points is None
         or not math.isfinite(r.projected_points)
@@ -84,19 +98,40 @@ def evaluate(snapshot, evidence=None):
     ):
         warnings.append("A roster candidate has missing projection or eligibility data.")
         return result
+    if any(
+        row.projected_points is None or not math.isfinite(row.projected_points)
+        for row in locked_starters
+    ):
+        warnings.append("A locked starter has missing projection data.")
+        return result
     for row in candidates:
         if row.projected_points == 0:
             warnings.append(f"{row.player.name}: zero projection requires verification.")
+    locked_assignment = []
+    reserved_slots = set()
+    for row in locked_starters:
+        index = next(
+            (i for i, slot in enumerate(slots) if i not in reserved_slots and slot == row.lineup_slot_id),
+            None,
+        )
+        if index is None:
+            warnings.append("Locked starters cannot fit the configured lineup slot counts.")
+            return result
+        reserved_slots.add(index)
+        locked_assignment.append((index, row))
+    available_indices = [i for i in range(len(slots)) if i not in reserved_slots]
     # Player-by-player assignment DP handles flex slots globally and uses each player once.
     # On equal points, prefer retaining observed slots to avoid gratuitous swaps.
-    states = {0: (0.0, 0, [])}
+    locked_points = sum(row.projected_points for row in locked_starters)
+    states = {0: (locked_points, len(locked_starters), locked_assignment)}
     for row in candidates:
         updated = dict(states)
         for mask, (score, retained, assignment) in states.items():
-            for index, slot in enumerate(slots):
-                if mask & (1 << index) or slot not in row.eligible_slots:
+            for offset, index in enumerate(available_indices):
+                slot = slots[index]
+                if mask & (1 << offset) or slot not in row.eligible_slots:
                     continue
-                new_mask = mask | (1 << index)
+                new_mask = mask | (1 << offset)
                 candidate = (
                     score + row.projected_points,
                     retained + int(row.lineup_slot_id == slot),
@@ -105,7 +140,7 @@ def evaluate(snapshot, evidence=None):
                 if new_mask not in updated or candidate[:2] > updated[new_mask][:2]:
                     updated[new_mask] = candidate
         states = updated
-    best = states.get((1 << len(slots)) - 1)
+    best = states.get((1 << len(available_indices)) - 1)
     if best is None:
         warnings.append("Cannot fill every starter slot with available eligible players.")
         return result

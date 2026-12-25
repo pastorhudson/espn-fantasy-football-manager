@@ -71,7 +71,7 @@ def test_enrichment_cached_and_saved_immutably(snapshot, feeds, client, admin_us
         assert get.call_count == 3
     result = decision.recommendation
     assert result["status"] == "review" and result["projected_total"] == 20
-    assert result["evaluator_version"] == "lineup-v2"
+    assert result["evaluator_version"] == "lineup-v3"
     evidence = result["evidence"]
     assert evidence["waiver_trends"] == [
         {"player_id": 3, "name": "Available Player", "adds": 200, "status": "WAIVERS"}
@@ -98,14 +98,12 @@ def test_bye_exclusion(snapshot, feeds):
     assert any("confirmed schedule bye" in warning for warning in result["warnings"])
 
 
-@pytest.mark.parametrize("problem", ["missing", "started", "tbd", "conflict", "old_snapshot_team"])
+@pytest.mark.parametrize("problem", ["missing", "tbd", "conflict", "old_snapshot_team"])
 def test_schedule_safety_blocks(snapshot, feeds, problem):
     team = feeds[0]["settings"]["proTeams"][1]
     game = team["proGamesByScoringPeriod"]["1"][0]
     if problem == "missing":
         team["proGamesByScoringPeriod"] = {}
-    elif problem == "started":
-        game["date"] = (timezone.now() - timedelta(minutes=1)).timestamp() * 1000
     elif problem == "tbd":
         game["startTimeTBD"] = True
     elif problem == "conflict":
@@ -114,6 +112,103 @@ def test_schedule_safety_blocks(snapshot, feeds, problem):
         snapshot.slots.update(pro_team_id=None)
     with patch("decisions.sources.client.fetch_json", side_effect=feeds[3]):
         assert recommend_lineup(snapshot).recommendation["status"] == "blocked"
+
+
+def test_started_starter_is_preserved_and_unlocked_flex_is_optimized(snapshot, feeds):
+    snapshot.team.league.settings["rosterSettings"]["lineupSlotCounts"] = {
+        "2": 1, "23": 1, "20": 2,
+    }
+    snapshot.team.league.save(update_fields=["settings"])
+    snapshot.slots.filter(player__espn_id=1).update(eligible_slots=[2, 23])
+    snapshot.slots.filter(player__espn_id=2).update(eligible_slots=[2, 23], projected_points=30)
+    locked_team = feeds[0]["settings"]["proTeams"][0]
+    locked_team["proGamesByScoringPeriod"]["1"][0]["date"] = (
+        timezone.now() - timedelta(minutes=1)
+    ).timestamp() * 1000
+    third_player = Player.objects.create(espn_id=3, name="Player 3", position_id=2)
+    RosterSlot.objects.create(
+        snapshot=snapshot, player=third_player, pro_team_id=2, lineup_slot_id=20,
+        projected_points=25, eligible_slots=[23],
+    )
+    with patch("decisions.sources.client.fetch_json", side_effect=feeds[3]):
+        result = recommend_lineup(snapshot).recommendation
+
+    assert result["status"] == "review"
+    assert {item["player_id"]: item["slot_id"] for item in result["assignments"]} == {
+        1: 2, 2: 23,
+    }
+    assert result["projected_total"] == 40
+    assert result["changes"] == [{
+        "player_id": 2, "name": "Player 2", "from_slot": 20, "to_slot": 23,
+    }]
+    assert any("Player 1" in warning and "game has started" in warning for warning in result["warnings"])
+
+
+def test_locked_starter_allows_repeated_flex_slots(snapshot, feeds):
+    snapshot.team.league.settings["rosterSettings"]["lineupSlotCounts"] = {
+        "2": 1, "23": 2, "20": 0,
+    }
+    snapshot.team.league.save(update_fields=["settings"])
+    snapshot.slots.filter(player__espn_id=1).update(eligible_slots=[2])
+    snapshot.slots.filter(player__espn_id=2).update(
+        eligible_slots=[23], projected_points=30,
+    )
+    feeds[0]["settings"]["proTeams"][0]["proGamesByScoringPeriod"]["1"][0]["date"] = (
+        timezone.now() - timedelta(minutes=1)
+    ).timestamp() * 1000
+    third_player = Player.objects.create(espn_id=3, name="Player 3", position_id=2)
+    RosterSlot.objects.create(
+        snapshot=snapshot, player=third_player, pro_team_id=2, lineup_slot_id=20,
+        projected_points=25, eligible_slots=[23],
+    )
+    with patch("decisions.sources.client.fetch_json", side_effect=feeds[3]):
+        result = recommend_lineup(snapshot).recommendation
+
+    assert result["status"] == "review"
+    assert {item["player_id"]: item["slot_id"] for item in result["assignments"]} == {
+        1: 2, 2: 23, 3: 23,
+    }
+    assert result["projected_total"] == 65
+
+
+def test_started_bench_player_is_not_a_candidate(snapshot, feeds):
+    started_team = feeds[0]["settings"]["proTeams"][1]
+    started_team["proGamesByScoringPeriod"]["1"][0]["date"] = (
+        timezone.now() - timedelta(minutes=1)
+    ).timestamp() * 1000
+    with patch("decisions.sources.client.fetch_json", side_effect=feeds[3]):
+        result = recommend_lineup(snapshot).recommendation
+
+    assert result["status"] == "unchanged"
+    assert [item["player_id"] for item in result["assignments"]] == [1]
+    assert result["changes"] == []
+    assert any("Player 2" in warning and "game has started" in warning for warning in result["warnings"])
+
+
+def test_projection_only_mode_does_not_require_schedule_evidence(snapshot, settings):
+    settings.FREE_DATA_ENABLED = False
+    result = recommend_lineup(snapshot).recommendation
+
+    assert result["status"] == "review"
+    assert result["projected_total"] == 20
+    assert "evidence" not in result
+
+
+def test_started_starters_must_fit_observed_slot_instances(snapshot, feeds):
+    snapshot.team.league.settings["rosterSettings"]["lineupSlotCounts"] = {"2": 1, "20": 1}
+    snapshot.team.league.save(update_fields=["settings"])
+    snapshot.slots.filter(player__espn_id=2).update(lineup_slot_id=2)
+    for team in feeds[0]["settings"]["proTeams"]:
+        team["proGamesByScoringPeriod"]["1"][0]["date"] = (
+            timezone.now() - timedelta(minutes=1)
+        ).timestamp() * 1000
+    with patch("decisions.sources.client.fetch_json", side_effect=feeds[3]):
+        result = recommend_lineup(snapshot).recommendation
+
+    assert result["status"] == "blocked"
+    assert any(
+        "Locked starters cannot fit" in warning for warning in result["warnings"]
+    ), result["warnings"]
 
 
 def test_source_failure_is_recorded_and_stale_cache_not_used(snapshot, feeds):

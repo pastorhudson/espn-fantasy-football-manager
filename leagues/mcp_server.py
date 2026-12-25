@@ -5,7 +5,7 @@ from urllib.parse import urlparse
 from asgiref.sync import sync_to_async
 from django.conf import settings
 from mcp.server.auth.settings import AuthSettings, ClientRegistrationOptions
-from mcp.server.fastmcp import FastMCP
+from mcp.server.mcpserver import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import ToolAnnotations
 
@@ -24,7 +24,7 @@ from .transactions import league_transactions_data
 
 provider = DjangoOAuthProvider()
 public_url = urlparse(settings.PUBLIC_BASE_URL)
-mcp = FastMCP(
+mcp = MCPServer(
     "Fantasy Football Manager",
     instructions=("Read saved ESPN matchups, schedules, starting lineups, transactions, and trade offers. State "
                   "uncertainty and remind the manager to act in ESPN."),
@@ -37,6 +37,9 @@ mcp = FastMCP(
             enabled=True, valid_scopes=["league:read"], default_scopes=["league:read"]
         ),
     ),
+)
+mcp_app = mcp.streamable_http_app(
+    streamable_http_path="/mcp", stateless_http=True, json_response=True,
     transport_security=TransportSecuritySettings(
         allowed_hosts=[public_url.netloc, "127.0.0.1:*", "localhost:*", "[::1]:*"],
         allowed_origins=[
@@ -46,7 +49,6 @@ mcp = FastMCP(
             "http://[::1]:*",
         ],
     ),
-    streamable_http_path="/mcp", stateless_http=True, json_response=True,
 )
 
 

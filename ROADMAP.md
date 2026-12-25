@@ -42,9 +42,10 @@ of web, worker, and beat. The worker completed `sync_and_recommend` at
 The admin showed that decision linked to roster snapshot 14, with shadow mode
 enabled, no proposed changes, a projected total of 115.78, and recorded warnings.
 
-Phase 4 recommendations remain advisory. Its original evaluator did not verify
-game locks or bye status. Manual lineup execution is described below. Autopilot
-and policy flags cannot execute shadow recommendations.
+Phase 4 recommendations remain advisory. The local evaluator now uses schedule
+evidence to retain started starters and optimize open slots; production rollout
+and live lock verification remain pending. Manual lineup execution is described
+below. Autopilot and policy flags cannot execute shadow recommendations.
 
 ## Later milestones — Scope recorded; phase numbering to be defined
 
@@ -71,8 +72,8 @@ roster matching remains partial (4 of 16 entries). ESPN remains the sole
 numerical projection source.
 
 - [x] Add free ESPN NFL schedule observations, explicit bye exclusions, and
-      kickoff checks. Block on missing/conflicting schedules or started games;
-      do not infer a bye from missing data or claim that ESPN locks are verified.
+      kickoff checks. The initial deployed evaluator also blocked on started
+      games; do not infer a bye from missing data or claim that ESPN locks are verified.
 - [x] Preserve each roster slot's observed NFL team for historical schedule checks.
 - [x] Match [Sleeper](https://docs.sleeper.com/) players by explicit ESPN IDs,
       rejecting ambiguous matches; show injury/practice context with retrieval
@@ -111,11 +112,11 @@ numerical projection source.
       kickoff for active-slot and active/bench moves; players with later games
       remain movable. Article URL has not yet been supplied. This establishes the
       documented rule, not live verification or bench-player drop permissions.
-- [ ] Implement and test individual lineup locks: preserve locked players in
+- [x] Implement and test individual lineup locks locally: preserve locked players in
       their observed slots and optimize eligible unlocked players around them,
-      replacing the current blanket block after any non-IR roster player's kickoff.
-      Retain conservative blocking for missing/conflicting schedule evidence.
-      The supplied documentation is sufficient to begin implementation.
+      replacing the blanket block after any non-IR roster player's kickoff.
+      Started bench players are excluded from candidates. Retain conservative
+      blocking for missing/conflicting schedule evidence.
 - [ ] Verify implemented lock handling against ESPN after kickoff and in production.
       Keep this verification distinct from the documented league setting.
 - [ ] Identify and integrate a reliable confirmed-inactive source with stable player

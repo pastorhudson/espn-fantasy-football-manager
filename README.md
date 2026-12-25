@@ -9,6 +9,11 @@ preview and explicit confirmation. ESPN writes default to disabled. Autopilot
 defaults to off; shadow recommendations never execute changes. Pickups, drops,
 waivers, trades, and MCP writes are not implemented.
 
+When schedule evidence is enabled, shadow recommendations retain starters whose
+games have begun and optimize only the remaining open slots; started bench players
+are excluded. Missing or conflicting schedule evidence still blocks evaluation.
+This behavior is advisory and has not been verified against live ESPN lock flags.
+
 ## Local setup
 
 Use Python 3.14 (the repository pin), or supported Python 3.13, and `uv`:
@@ -200,11 +205,12 @@ by default (`FREE_DATA_ENABLED=true`). No API key or paid subscription is needed
 ESPN remains the sole numerical projection source; no FantasyPros sample data is
 used. Sleeper is supplemental context, not a second projection model.
 
-The evaluator excludes explicit schedule byes. If any non-IR roster player's
-schedule is unknown, conflicting, or already past kickoff, the decision is
-blocked. This conservative behavior also applies to bench players: optimizing
-around locked slots is a later milestone. A missing game is not treated as a bye.
-Kickoff data does not establish ESPN roster-lock rules or confirmed inactives.
+The evaluator excludes explicit schedule byes and blocks if any non-IR roster
+player's schedule is unknown or conflicting. It retains starters whose games have
+begun in their observed slots and excludes started bench players while optimizing
+the remaining lineup. A missing game is not treated as a bye. This local behavior
+is advisory, is not yet verified against live ESPN lock flags, and may not be in
+the deployed app until the release is rolled out.
 
 Decision details show schedule checks, Sleeper injury/practice context, source
 retrieval times, and a waiver watch. Sleeper source-update times are not supplied
@@ -383,7 +389,8 @@ eligibility. Each moved player must have an explicit false
 `playerPoolEntry.lineupLocked` flag and fresh, unambiguous schedule evidence with
 an upcoming kickoff or an explicit bye. Unchanged locked players stay in place.
 Missing lock flags, unknown schedules, conflicting schedules, and started games
-block the move. This differs from the shadow evaluator's existing blanket block.
+block a manual move. Shadow recommendations remain advisory and use schedule
+evidence to preserve started starters rather than performing a live lock check.
 
 The transport sends one `ROSTER` transaction containing all `LINEUP` moves, with
 league-manager override disabled. POST requests are never retried. Completion

@@ -17,9 +17,8 @@ os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'config.settings')
 
 django_application = get_asgi_application()
 
-from leagues.mcp_server import mcp  # noqa: E402
+from leagues.mcp_server import mcp_app as mcp_application  # noqa: E402
 
-mcp_application = mcp.streamable_http_app()
 # Some MCP clients probe the origin rather than the configured /mcp path.
 # Reuse SDK handlers so aliases retain OAuth enforcement and discovery metadata.
 mcp_route = next(route for route in mcp_application.routes if route.path == "/mcp")
