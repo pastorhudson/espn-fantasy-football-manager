@@ -1,0 +1,13 @@
+{% extends 'decisions/base.html' %}
+{% block title %}Confirm lineup{% endblock %}
+{% block content %}
+<h1>Review lineup changes</h1><p>{{ action.decision.team.name }} · Week {{ action.decision.roster_snapshot.scoring_period }}</p>
+<div class="card">{% for change in changes %}<p><strong>{{ change.name }}</strong>: {{ change.from_name }} → {{ change.to_name }}</p>{% endfor %}</div>
+<p>Status: {{ action.get_status_display }}</p>
+{% if action.status == 'proposed' %}
+<p>This preview expires after five minutes. Confirmation rechecks your live roster and each moved player's eligibility and locks.</p>
+{% if writes_enabled %}<form method="post">{% csrf_token %}<button type="submit">Confirm changes in ESPN</button></form>
+{% else %}<p>Manual ESPN writes are disabled. Your preview is saved.</p>{% endif %}
+{% elif action.status == 'attempted' or action.status == 'approved' %}<p class="alert">The outcome has not been verified. Check your lineup in ESPN before creating another change.</p>{% endif %}
+<p><a href="{% url 'lineup-edit' %}">Back to lineup editor</a> · <a href="{% url 'my-team' %}">My Team</a></p>
+{% endblock %}

@@ -1,0 +1,16 @@
+{% extends 'decisions/base.html' %}
+{% load local_time %}
+{% block title %}Edit lineup{% endblock %}
+{% block content %}
+<h1>Edit lineup</h1>
+{% if error %}<p class="error">{{ error }}</p><a href="{% url 'decision-list' %}">Update league</a>{% else %}
+<p>{{ snapshot.team.name }} · Week {{ snapshot.scoring_period }}<br><small>Saved {{ snapshot.captured_at|local_dt }}</small></p>
+<p>Choose each player's destination. For a swap, change both players. ESPN eligibility and game locks are checked when you confirm.</p>
+<form method="post">{% csrf_token %}<input type="hidden" name="snapshot" value="{{ snapshot.pk }}">
+<div class="player-grid">{% for item in rows %}<div class="card player-card">
+<label for="player_{{ item.row.player.espn_id }}"><strong>{{ item.row.player.name }}</strong>{% if item.row.injury_status %} · {{ item.row.injury_status }}{% endif %}</label>
+<select id="player_{{ item.row.player.espn_id }}" name="player_{{ item.row.player.espn_id }}">{% for option in item.options %}<option value="{{ option.id }}" {% if option.id == item.row.lineup_slot_id %}selected{% endif %}>{{ option.name }}</option>{% endfor %}</select>
+</div>{% endfor %}</div>
+<p><button type="submit">Preview changes</button> <a href="{% url 'my-team' %}">Cancel</a></p>
+</form>{% endif %}
+{% endblock %}
